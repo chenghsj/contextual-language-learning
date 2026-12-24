@@ -335,6 +335,11 @@ try {
       await logout.click();
       await logoutDialog.getByRole("button", { name: "取消", exact: true }).click();
       await logoutDialog.waitFor({ state: "detached" });
+      assert.equal(
+        await logout.evaluate(node => node === document.activeElement),
+        true,
+        "cancelling returns focus to the sign-out button",
+      );
       assert.ok(await cards.count(), "cancelling keeps the account and its materials");
       await logout.click();
       await logoutDialog.getByRole("button", { name: "登出並清除", exact: true }).click();

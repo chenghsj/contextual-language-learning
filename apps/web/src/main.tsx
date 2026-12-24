@@ -114,6 +114,7 @@ function App({ demo }: { demo?: DemoSession }) {
     refreshing = useRef(false);
   const authorizing = useRef(0);
   const [confirmingLogout, setConfirmingLogout] = useState(false);
+  const logoutButton = useRef<HTMLButtonElement>(null);
   const channel = useRef<BroadcastChannel | null>(null);
   function stop() {
     sequence.current++;
@@ -635,6 +636,7 @@ function App({ demo }: { demo?: DemoSession }) {
                     size="icon"
                     aria-label={connected ? "登出並清除本機副本" : "清除此帳號的本機資料"}
                     title={connected ? "登出並清除本機副本" : "清除此帳號的本機資料"}
+                    ref={logoutButton}
                     aria-haspopup="dialog"
                     onClick={() => setConfirmingLogout(true)}
                   >
@@ -793,7 +795,15 @@ function App({ demo }: { demo?: DemoSession }) {
         )}
       </main>
       <Dialog open={confirmingLogout && !!account} onOpenChange={setConfirmingLogout}>
-        <DialogContent role="alertdialog" showCloseButton={false} className="sm:max-w-sm">
+        <DialogContent
+          role="alertdialog"
+          showCloseButton={false}
+          className="sm:max-w-sm"
+          onCloseAutoFocus={event => {
+            event.preventDefault();
+            logoutButton.current?.focus();
+          }}
+        >
           <DialogHeader className="text-left">
             <DialogTitle className="text-ui-heading">
               {connected ? "登出並清除本機副本？" : "清除此帳號的本機資料？"}
