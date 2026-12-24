@@ -188,6 +188,8 @@ jobs:
       # The app's build phase fingerprints the bundled contract against these sources.
       - run: pnpm install --no-frozen-lockfile
       - run: node apps/ios/scripts/build-contract.mjs --check
+      # Ad hoc signing, as Xcode does for simulators; it needs no certificate. The system file
+      # picker may not return files to an unsigned app.
       - name: Build app and tests
         env:
           DESTINATION: platform=iOS Simulator,name=${{ matrix.device }},OS=latest
@@ -200,7 +202,7 @@ jobs:
             -destination "$DESTINATION" \
             -derivedDataPath "$RUNNER_TEMP/ios-build" \
             -onlyUsePackageVersionsFromResolvedFile \
-            CODE_SIGNING_ALLOWED=NO | xcbeautify --renderer github-actions
+            CODE_SIGN_IDENTITY=- | xcbeautify --renderer github-actions
       - name: Run unit and UI tests
         env:
           DESTINATION: platform=iOS Simulator,name=${{ matrix.device }},OS=latest
@@ -222,7 +224,7 @@ jobs:
             -parallel-testing-enabled NO \
             -collect-test-diagnostics never \
             "${skip[@]}" \
-            CODE_SIGNING_ALLOWED=NO | tee "$RUNNER_TEMP/ios-tests.log" \
+            CODE_SIGN_IDENTITY=- | tee "$RUNNER_TEMP/ios-tests.log" \
             | xcbeautify --renderer github-actions
       - name: Export screenshots
         if: ${{ !cancelled() }}

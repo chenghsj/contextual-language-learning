@@ -413,6 +413,10 @@ final class ReaderLiveTests: XCTestCase {
         }
         for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
             XCUIDevice.shared.orientation = orientation
+            _ = settledModeFrame()
+            // Short landscape keeps the controls below the fold; scroll before measuring them.
+            if !mode.isHittable { app.scrollViews["video-panel-scroll"].swipeUp() }
+            XCTAssertTrue(mode.isHittable)
             for title in ["播放一次", "重複此片段"] {
                 let before = settledModeFrame()
                 let keepingSelection = (mode.value as? String)?.contains(title) == true
@@ -1015,13 +1019,17 @@ final class ReaderLiveTests: XCTestCase {
         let firstResizeWidth = video.frame.width
         let reading = app.scrollViews["reader-content-scroll"]
         let readingStart = reading.frame.minX
-        let expectedShift = min(100, reading.frame.width - 320)
+        // In iPhone landscape the reader extends under the side inset, and the screen height
+        // caps the video, so there the divider keeps moving after the video stops growing.
+        let isPhone = UIDevice.current.userInterfaceIdiom == .phone
+        let sideInset = isPhone ? video.frame.minX - 16 : 0
+        let expectedShift = min(100, reading.frame.width - sideInset - 320)
+        let expectedWidth = firstResizeWidth + (isPhone ? 1 : 40)
         let secondStart = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
         secondStart.press(
             forDuration: 0.1, thenDragTo: secondStart.withOffset(CGVector(dx: 100, dy: 0)))
         let expandedAgain = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in video.frame.width > firstResizeWidth + 40 },
-            object: nil)
+            predicate: NSPredicate { _, _ in video.frame.width > expectedWidth }, object: nil)
         XCTAssertEqual(
             XCTWaiter.wait(for: [expandedAgain], timeout: 5), .completed,
             "Visible video must keep growing beyond its previous height cap")
@@ -1136,12 +1144,9 @@ final class ReaderLiveTests: XCTestCase {
         row.tap()
         XCTAssertTrue(app.buttons["video-open-external"].waitForExistence(timeout: 5))
         app.buttons["video-open-external"].tap()
-        // iOS may suspend the app at once, which is a different background state.
-        let left = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in
-                app.state == .runningBackground || app.state == .runningBackgroundSuspended
-            }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [left], timeout: 20), .completed)
+        // The reader's own state can stay stale after it leaves the screen; Safari's does not.
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 20))
         app.activate()
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Why were you still home?"].exists)

@@ -107,15 +107,8 @@ struct YouTubePlaybackLayout<Content: View>: View {
     let playback: YouTubePlaybackModel
     @ViewBuilder let content: Content
     @AppStorage("readerVideoFraction") private var videoFraction = 0.0
-    @GestureState private var splitDrag: SplitDrag?
+    @GestureState private var splitDrag: CGFloat = 0
     @Environment(\.appPalette) private var palette
-
-    private struct SplitDrag {
-        let startWidth: CGFloat
-        let translation: CGFloat
-
-        var width: CGFloat { startWidth + translation }
-    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -125,10 +118,14 @@ struct YouTubePlaybackLayout<Content: View>: View {
                 && (size.width >= 760 || (size.height < 440 && size.width >= 680))
             let minimumPanel = CGFloat(280)
             let maximumPanel = max(minimumPanel, size.width - 344)
-            let proposed =
-                splitDrag?.width
-                ?? (videoFraction > 0 ? size.width * videoFraction : min(420, size.width * 0.42))
-            let panelWidth = beside ? min(maximumPanel, max(minimumPanel, proposed)) : size.width
+            let savedWidth =
+                videoFraction > 0 ? size.width * videoFraction : min(420, size.width * 0.42)
+            // Both drag phases start from the saved width: the live drag may already be reset
+            // when the gesture ends, and adding it to a dragged width would count it twice.
+            let restingWidth = min(maximumPanel, max(minimumPanel, savedWidth))
+            let panelWidth =
+                beside
+                ? min(maximumPanel, max(minimumPanel, restingWidth + splitDrag)) : size.width
             let heightLimit =
                 beside ? max(200, size.height - 172) : max(200, min(300, size.height * 0.30))
             let videoWidth = min(max(200, panelWidth - 32), heightLimit * 16 / 9)
@@ -156,12 +153,9 @@ struct YouTubePlaybackLayout<Content: View>: View {
                             )
                             .updating($splitDrag) { value, state, transaction in
                                 transaction.animation = nil
-                                state = SplitDrag(
-                                    startWidth: state?.startWidth ?? panelWidth,
-                                    translation: value.translation.width)
+                                state = value.translation.width
                             }.onEnded { value in
-                                let width =
-                                    (splitDrag?.startWidth ?? panelWidth) + value.translation.width
+                                let width = restingWidth + value.translation.width
                                 videoFraction =
                                     min(maximumPanel, max(minimumPanel, width)) / size.width
                             }
