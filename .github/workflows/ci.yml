@@ -91,6 +91,8 @@ jobs:
     name: Windows Host install and binary stdio
     runs-on: windows-latest
     steps:
+      - name: Allow repository paths beyond the Windows 260-character limit
+        run: git config --system core.longpaths true
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
         with:
