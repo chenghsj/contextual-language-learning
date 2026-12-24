@@ -13,7 +13,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  macos-speech:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node apps/local-host/scripts/build-macos-speech.mjs
+      - run: node apps/local-host/scripts/build-macos-siri.mjs
+      - run: node apps/local-host/scripts/build-macos-credentials.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-speech
+          path: |
+            apps/local-host/dist/macos-speech*
+            apps/local-host/dist/macos-credentials
+          if-no-files-found: error
+
   check:
+    needs: macos-speech
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,13 +57,28 @@ jobs:
       - run: node apps/local-host/scripts/smoke-host.mjs
       - name: Install and smoke real Linux Native Host launcher
         run: |
-          node apps/local-host/scripts/install-host.mjs aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --browser chromium
-          test -f "$HOME/.config/chromium/NativeMessagingHosts/dev.immersive.language_learning.json"
-          node apps/local-host/scripts/smoke-host.mjs "$HOME/.local/share/immersive-language-learning/native-host/launch.sh"
+          node scripts/install-host.mjs aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --browser chromium
+          test -f "$HOME/.config/chromium/NativeMessagingHosts/dev.contextual.language_learning.json"
+          node apps/local-host/scripts/smoke-host.mjs "$HOME/.local/share/contextual-language-learning/native-host/launch.sh"
+          node scripts/uninstall-host.mjs --browser chromium
+          test ! -e "$HOME/.config/chromium/NativeMessagingHosts/dev.contextual.language_learning.json"
+          test ! -e "$HOME/.local/share/contextual-language-learning/native-host"
+      - name: Download macOS speech helper
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-speech
+          path: apps/local-host/dist
       - name: Package and verify release archives
+        env:
+          CLL_SETUP_MODE: local
+          CLL_CHROME_EXTENSION_ID: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          CLL_EDGE_EXTENSION_ID: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          CLL_CHROMIUM_EXTENSION_ID: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         run: |
+          sudo apt-get update && sudo apt-get install -y mono-mcs libmono-system-windows-forms4.0-cil desktop-file-utils
           pnpm package:release
           (cd release-assets && sha256sum -c SHA256SUMS)
+          node apps/extension/scripts/host-setup-acceptance.mjs
       - name: Upload downloadable preview packages
         uses: actions/upload-artifact@v4
         with:
@@ -69,18 +103,54 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - name: Probe experimental local Narrator backend (synthesis requires installed compatible voices)
+        run: node --import tsx apps/local-host/scripts/windows-narrator-smoke.ts
+      - name: Build local graphical setup ZIP
+        run: node scripts/package-host-setup.mjs --extension-id aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      - name: Exercise packaged Windows setup
+        run: node apps/extension/scripts/host-setup-acceptance.mjs
       - run: node apps/local-host/scripts/smoke-host.mjs
       - name: Register and exercise real Windows Native Host executable
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           try {
-            node apps/local-host/scripts/install-host.mjs aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --browser chrome
+            node scripts/install-host.mjs aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --browser chrome
             if ($LASTEXITCODE -ne 0) { throw 'Windows Host installer failed' }
-            $launcher = Join-Path $env:LOCALAPPDATA 'Immersive Learning\native-host\native-host.exe'
+            $launcher = Join-Path $env:LOCALAPPDATA 'Contextual Language Learning\native-host\native-host.exe'
             if (!(Test-Path -LiteralPath $launcher)) { throw 'Native Host .exe not created' }
             node apps/local-host/scripts/smoke-host.mjs "$launcher"
             if ($LASTEXITCODE -ne 0) { throw 'Windows Native Host stdio smoke failed' }
+            node scripts/uninstall-host.mjs --browser chrome
+            if ($LASTEXITCODE -ne 0) { throw 'Windows Host uninstall failed' }
+            if (Test-Path -LiteralPath $launcher) { throw 'Windows Host launcher remains after uninstall' }
           } finally {
-            reg.exe delete 'HKCU\Software\Google\Chrome\NativeMessagingHosts\dev.immersive.language_learning' /f | Out-Null
+            node scripts/uninstall-host.mjs --browser chrome
+            if ($LASTEXITCODE -ne 0) { throw 'Windows Host cleanup failed' }
           }
+
+  macos-host:
+    name: macOS Host install and native stdio
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm build
+      - name: Build local graphical setup ZIP
+        run: node scripts/package-host-setup.mjs --extension-id aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      - name: Exercise packaged macOS setup
+        run: node apps/extension/scripts/host-setup-acceptance.mjs
+      - name: Register and exercise macOS Native Host launcher
+        run: |
+          node scripts/install-host.mjs aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --browser edge
+          test -f "$HOME/Library/Application Support/Microsoft Edge/NativeMessagingHosts/dev.contextual.language_learning.json"
+          node apps/local-host/scripts/smoke-host.mjs "$HOME/Library/Application Support/Contextual Language Learning/native-host/launch.sh"
+          node scripts/uninstall-host.mjs --browser edge
+          test ! -e "$HOME/Library/Application Support/Microsoft Edge/NativeMessagingHosts/dev.contextual.language_learning.json"
+          test ! -e "$HOME/Library/Application Support/Contextual Language Learning/native-host"

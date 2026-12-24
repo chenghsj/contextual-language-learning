@@ -1,16 +1,20 @@
+import { customContentCopy } from "../i18n/custom-content";
+import { cancellationCopy } from "../i18n/cancellation";
 import React from "react";
 import { AlertCircle, Check, Circle, LoaderCircle } from "lucide-react";
-import type { JobSummary } from "@immersive/core";
+import type { JobSummary } from "@contextual/core";
 import type { UiLocale } from "../i18n/messages";
 import { translate } from "../i18n/messages";
 import { settingsLayoutCopy } from "../i18n/settings-layout";
 import { sidePanelLayoutCopy } from "../i18n/side-panel-layout";
 import { Button } from "./ui/button";
 import { Progress } from "./ui/progress";
+import { JobProgress } from "./job-progress";
 
 export function GenerationStatus({
   locale,
   job,
+  kind,
   title,
   progress,
   notificationsEnabled,
@@ -19,9 +23,11 @@ export function GenerationStatus({
   onActivity,
   onCancel,
   onResume,
+  cancellation,
 }: {
   locale: UiLocale;
   job?: JobSummary;
+  kind?: "standard" | "custom";
   title: string;
   progress: string;
   notificationsEnabled: boolean;
@@ -30,13 +36,18 @@ export function GenerationStatus({
   onActivity?: () => void;
   onCancel?: () => void;
   onResume?: () => void;
+  cancellation?: "pending" | "unconfirmed";
 }) {
   const ui = sidePanelLayoutCopy[locale],
     layout = settingsLayoutCopy[locale];
   const attention = job && ["waiting", "failed"].includes(job.status);
-  const phases = ["analyzing", "selecting", "creating", "saving"] as const;
+  const customUi = customContentCopy(locale);
+  const isCustom = (job?.kind ?? kind) === "custom";
+  const generationTitle = isCustom ? customUi.generationTitle : ui.generationTitle;
+  const phases: NonNullable<JobSummary["phase"]>[] = isCustom
+    ? ["creating", "selecting", "saving"]
+    : ["analyzing", "selecting", "creating", "saving"];
   const phase = phases.findIndex(phase => phase === job?.phase);
-  const percent = job?.total ? Math.min(100, (100 * job.completed) / job.total) : 0;
   return (
     <section
       className={
@@ -44,18 +55,18 @@ export function GenerationStatus({
           ? "mb-3 grid gap-2 rounded-[var(--radius)] border border-border p-3"
           : "grid gap-4 py-8"
       }
-      aria-label={attention ? layout.needsAttention : ui.generationTitle}
+      aria-label={attention ? layout.needsAttention : generationTitle}
       aria-live="polite"
     >
-      <h2 className="flex items-center gap-2 text-sm font-semibold">
+      <h2 className="flex items-center gap-2 text-ui-heading font-semibold">
         {attention && <AlertCircle className="size-4" aria-hidden="true" />}
         {attention
           ? job.status === "failed"
             ? layout.failed
             : layout.interrupted
-          : ui.generationTitle}
+          : generationTitle}
       </h2>
-      <p className="text-sm wrap-anywhere">{job?.sourceTitle || title}</p>
+      <p className="text-ui-body wrap-anywhere">{job?.sourceTitle || title}</p>
       {!compact && phase >= 0 && (
         <ol className="grid gap-3 text-xs">
           {phases.map((name, index) => {
@@ -68,18 +79,31 @@ export function GenerationStatus({
                   }
                   aria-hidden="true"
                 />
-                {ui[name]}
+                {isCustom && name === "creating"
+                  ? customUi.segments
+                  : isCustom && name === "selecting"
+                    ? customUi.merge
+                    : ui[name]}
               </li>
             );
           })}
         </ol>
       )}
-      <Progress value={percent} aria-label={translate(locale, "generationProgressLabel")} />
-      <p className="text-xs text-muted-foreground">
-        {job
-          ? translate(locale, "statusProgress", { completed: job.completed, total: job.total })
-          : progress}
-      </p>
+      {job ? (
+        <JobProgress
+          job={job}
+          locale={locale}
+          legacyText={translate(locale, "statusProgress", {
+            completed: job.completed,
+            total: job.total,
+          })}
+        />
+      ) : (
+        <>
+          <Progress value={0} aria-label={translate(locale, "generationProgressLabel")} />
+          <p className="text-ui-body text-muted-foreground">{progress}</p>
+        </>
+      )}
       {!compact && (
         <p className="text-xs text-muted-foreground">
           {notificationsEnabled ? layout.runningNotify : layout.runningQuiet}
@@ -96,14 +120,16 @@ export function GenerationStatus({
             {translate(locale, "resume")}
           </Button>
         )}
-        {compact && onActivity && (
+        {onActivity && (
           <Button variant="ghost" onClick={onActivity}>
-            {layout.activity}
+            {compact ? layout.activity : ui.details}
           </Button>
         )}
         {!compact && onCancel && (
-          <Button variant="ghost" onClick={onCancel}>
-            {translate(locale, "cancelGeneration")}
+          <Button variant="ghost" onClick={onCancel} disabled={cancellation === "pending"}>
+            {cancellation
+              ? cancellationCopy[locale][cancellation === "pending" ? "pendingLabel" : "retry"]
+              : translate(locale, "cancelGeneration")}
           </Button>
         )}
       </div>

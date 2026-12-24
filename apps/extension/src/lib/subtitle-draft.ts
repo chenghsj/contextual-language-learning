@@ -1,10 +1,12 @@
 import {
   parseSubtitles,
+  serializeSubtitleMarkup,
   parsePlainText,
+  formatRangeTime,
   LEARNING_LANGUAGES,
   type LearningLanguage,
   type SubtitleCue,
-} from "@immersive/core";
+} from "@contextual/core";
 import { getVideoAdapter } from "../video";
 import { shouldFollowSelectedVideo } from "../video/draft-navigation";
 import {
@@ -32,9 +34,63 @@ import {
 import { videoMetadataMessages } from "../i18n/video-metadata";
 import { learningLanguageName } from "../i18n/preferences";
 import { translate, type UiLocale } from "../i18n/messages";
+import { playbackCueMap as derivePlaybackCues } from "../video/reader-playback";
+import type { LoopWindow } from "../video/loop-window";
+import { SUBTITLE_TIMING_ALGORITHM_VERSION, type TimingCorrection } from "./subtitle-timing";
+
+export type TimingPreviewInputs = {
+  mode: "offset" | "anchors";
+  offset: string;
+  anchors: {
+    subtitleFirst: string;
+    audioFirst: string;
+    subtitleLast: string;
+    audioLast: string;
+  };
+};
+function sourceCues(raw: string) {
+  return raw.includes("-->") ? parseSubtitles(raw) : parsePlainText(raw);
+}
+function serializeDraftCues(cues: SubtitleCue[]) {
+  const clock = (ms: number) => {
+    const value = formatRangeTime(ms);
+    return value.includes(".") ? value : value + ".000";
+  };
+  return cues
+    .map((cue, index) =>
+      cue.startMs === null
+        ? cue.originalText
+        : `${index + 1}\n${clock(cue.startMs)} --> ${clock(cue.endMs!)}\n${serializeSubtitleMarkup(cue)}`,
+    )
+    .join("\n\n");
+}
+function inferredTimingOverrides(cues: SubtitleCue[], original: SubtitleCue[]) {
+  const byId = new Map(original.map(cue => [cue.id, cue]));
+  return Object.fromEntries(
+    cues.flatMap(cue => {
+      const source = byId.get(cue.id);
+      return source &&
+        cue.startMs !== null &&
+        cue.endMs !== null &&
+        (cue.startMs !== source.startMs || cue.endMs !== source.endMs)
+        ? [[cue.id, { startMs: cue.startMs, endMs: cue.endMs }]]
+        : [];
+    }),
+  ) as Record<string, LoopWindow>;
+}
 export type SelectedVideo = { tabId: number; windowId: number; url: string; title: string };
 export type SubtitleDraftState = {
+  timingPreviewVersion: number;
   raw: string;
+  originalRaw: string;
+  edited: boolean;
+  pendingCaption: {
+    raw: string;
+    source: CaptionProvenance;
+    url: string;
+    title: string;
+    fileName: string;
+  } | null;
   fileName: string;
   sourceUrl: string;
   title: string;
@@ -51,12 +107,13 @@ export type SubtitleDraftState = {
   trackInfo: {
     sourceKey: string;
     status: "available" | "unknown";
-    tracks: { language: string; kind: "manual" | "auto" }[];
+    tracks: { language: string; kind: "manual" | "auto" | "translated" }[];
   } | null;
   error: string;
   pasteDrafts: Record<string, string>;
   ready: boolean;
   cues: SubtitleCue[];
+  timingOverrides: Record<string, LoopWindow>;
 };
 export const browserSubtitleAdapters = {
   getAdapter: getVideoAdapter,
@@ -72,7 +129,11 @@ export const browserSubtitleAdapters = {
 /** Draft provenance, cache and all async request versions live together. */
 export class SubtitleDraft {
   private state: SubtitleDraftState = {
+    timingPreviewVersion: 0,
     raw: "",
+    originalRaw: "",
+    edited: false,
+    pendingCaption: null,
     fileName: "",
     sourceUrl: "",
     title: "",
@@ -91,9 +152,98 @@ export class SubtitleDraft {
     pasteDrafts: {},
     ready: false,
     cues: [],
+    timingOverrides: {},
   };
   private listeners = new Set<(state: SubtitleDraftState) => void>();
-  private cache = new Map<string, { raw: string; fileName: string; source: CaptionProvenance }>();
+  private timingPreviews = new Map<
+    string,
+    {
+      algorithmVersion: number;
+      raw: string;
+      originalRaw: string;
+      overrides: string;
+      changes: TimingCorrection[];
+      inputs?: TimingPreviewInputs;
+    }
+  >();
+  timingPreview() {
+    const saved = this.timingPreviews.get(captionCacheKey(this.state.sourceUrl, this.language));
+    if (
+      !saved ||
+      saved.algorithmVersion !== SUBTITLE_TIMING_ALGORITHM_VERSION ||
+      !this.state.ready ||
+      saved.raw !== this.state.raw ||
+      saved.originalRaw !== this.state.originalRaw ||
+      saved.overrides !== JSON.stringify(this.state.timingOverrides) ||
+      !Array.isArray(saved.changes) ||
+      saved.changes.length > 3000
+    )
+      return null;
+    const ids = new Set(this.state.cues.map(cue => cue.id));
+    if (
+      saved.changes.some(
+        change =>
+          !ids.has(change.id) ||
+          !Number.isSafeInteger(change.startMs) ||
+          !Number.isSafeInteger(change.endMs) ||
+          change.startMs < 0 ||
+          change.endMs <= change.startMs,
+      )
+    )
+      return null;
+    return { snapshot: this.state, changes: saved.changes, inputs: saved.inputs };
+  }
+  saveTimingPreview(
+    changes: TimingCorrection[],
+    expected: SubtitleDraftState,
+    inputs?: TimingPreviewInputs,
+  ) {
+    // Window/focus metadata may change during preview; only subtitle identity/data matter.
+    if (
+      !this.state.ready ||
+      this.state.raw !== expected.raw ||
+      this.state.originalRaw !== expected.originalRaw ||
+      videoSourceKey(this.state.sourceUrl) !== videoSourceKey(expected.sourceUrl) ||
+      JSON.stringify(this.state.captionSource) !== JSON.stringify(expected.captionSource) ||
+      JSON.stringify(this.state.timingOverrides) !== JSON.stringify(expected.timingOverrides)
+    )
+      throw new Error("STALE_TIMING");
+    const key = captionCacheKey(this.state.sourceUrl, this.language);
+    this.timingPreviews.delete(key);
+    this.timingPreviews.set(key, {
+      algorithmVersion: SUBTITLE_TIMING_ALGORITHM_VERSION,
+      raw: this.state.raw,
+      originalRaw: this.state.originalRaw,
+      overrides: JSON.stringify(this.state.timingOverrides),
+      changes,
+      inputs,
+    });
+    while (this.timingPreviews.size > 10)
+      this.timingPreviews.delete(this.timingPreviews.keys().next().value!);
+    this.update({ timingPreviewVersion: this.state.timingPreviewVersion + 1 });
+  }
+  clearTimingPreview() {
+    if (this.timingPreviews.delete(captionCacheKey(this.state.sourceUrl, this.language)))
+      this.update({ timingPreviewVersion: this.state.timingPreviewVersion + 1 });
+  }
+  private cache = new Map<
+    string,
+    {
+      raw: string;
+      originalRaw?: string;
+      cues?: SubtitleCue[];
+      timingOverrides?: Record<string, LoopWindow>;
+      fileName: string;
+      source: CaptionProvenance;
+    }
+  >();
+  private revisions: {
+    key: string;
+    raw: string;
+    originalRaw: string;
+    cues: SubtitleCue[];
+    timingOverrides?: Record<string, LoopWindow>;
+  }[] = [];
   private metadataVersion = 0;
   private captionVersion = 0;
   private trackVersion = 0;
@@ -113,6 +263,17 @@ export class SubtitleDraft {
   }
   get snapshot() {
     return this.state;
+  }
+  /** Effective UI/preview times use source starts and independent saved manual ranges. */
+  playbackCueMap(resetCueId?: string) {
+    const originals = new Map(sourceCues(this.state.originalRaw).map(cue => [cue.id, cue]));
+    const cues = this.state.cues.map(cue => {
+      const source = originals.get(cue.id);
+      return source ? { ...cue, startMs: source.startMs, endMs: source.endMs } : cue;
+    });
+    const overrides = { ...this.state.timingOverrides };
+    if (resetCueId) delete overrides[resetCueId];
+    return derivePlaybackCues(cues, this.adapters.getAdapter(this.state.sourceUrl).id, overrides);
   }
   subscribe(listener: (state: SubtitleDraftState) => void) {
     this.listeners.add(listener);
@@ -135,7 +296,17 @@ export class SubtitleDraft {
   }
   private update(next: Partial<SubtitleDraftState>) {
     const state = { ...this.state, ...next };
-    state.cues = state.raw.includes("-->") ? parseSubtitles(state.raw) : parsePlainText(state.raw);
+    if (next.raw !== undefined) {
+      state.cues =
+        next.cues ??
+        (state.raw.includes("-->") ? parseSubtitles(state.raw) : parsePlainText(state.raw));
+      state.originalRaw = next.originalRaw ?? (next.cues ? state.originalRaw : state.raw);
+      const original = sourceCues(state.originalRaw);
+      state.timingOverrides = next.timingOverrides ?? inferredTimingOverrides(state.cues, original);
+      state.edited =
+        JSON.stringify(state.cues) !== JSON.stringify(original) ||
+        Object.keys(state.timingOverrides).length > 0;
+    }
     state.ready =
       state.cues.length > 0 &&
       state.cues.length <= 3000 &&
@@ -143,7 +314,176 @@ export class SubtitleDraft {
       state.cues.reduce((count, cue) => count + cue.originalText.length, 0) <= 220000 &&
       isCurrentCaption(state.captionSource, this.language, state.sourceUrl);
     this.state = state;
+    if (state.ready && !state.subtitleBusy && state.captionSource)
+      this.cache.set(captionCacheKey(state.sourceUrl, this.language), {
+        raw: state.raw,
+        originalRaw: state.originalRaw,
+        cues: state.cues,
+        timingOverrides: state.timingOverrides,
+        fileName: state.fileName,
+        source: state.captionSource,
+      });
     for (const listener of this.listeners) listener(state);
+  }
+  editCue(
+    id: string,
+    changes: Pick<SubtitleCue, "originalText" | "startMs" | "endMs">,
+    duration?: number,
+    timingMode: "preserve" | "manual" | "reset" = "manual",
+  ) {
+    if (!this.state.ready || !this.state.cues.some(cue => cue.id === id))
+      throw new Error(this.subtitleUi.unavailable);
+    const current = this.state.cues.find(cue => cue.id === id)!;
+    const original = sourceCues(this.state.originalRaw).find(cue => cue.id === id) ?? current;
+    const { startMs, endMs } =
+      timingMode === "reset" ? original : timingMode === "preserve" ? current : changes;
+    const { originalText } = changes;
+    const timingOverrides = { ...this.state.timingOverrides };
+    if (timingMode === "reset") delete timingOverrides[id];
+    else if (timingMode === "manual" && startMs !== null && endMs !== null)
+      timingOverrides[id] = { startMs, endMs };
+    if (
+      !originalText.trim() ||
+      originalText.length > 1500 ||
+      (startMs === null) !== (endMs === null) ||
+      (startMs !== null &&
+        endMs !== null &&
+        (!Number.isInteger(startMs) ||
+          !Number.isInteger(endMs) ||
+          startMs < 0 ||
+          startMs >= endMs ||
+          (duration !== undefined && endMs > duration)))
+    )
+      throw new Error("Invalid subtitle text or timing");
+    const cues = this.state.cues.map(cue => {
+      if (cue.id !== id) return cue;
+      const updated = { ...cue, originalText, startMs, endMs };
+      // A user rewrite invalidates source offsets and the associated source reading.
+      if (cue.originalText !== changes.originalText) delete updated.ruby;
+      return updated;
+    });
+    if (cues.reduce((sum, cue) => sum + cue.originalText.length, 0) > 220000)
+      throw new Error("Subtitle size limit exceeded");
+    const raw = serializeDraftCues(cues);
+    this.timingPreviews.delete(captionCacheKey(this.state.sourceUrl, this.language));
+    ++this.captionVersion;
+    this.update({
+      raw,
+      cues,
+      timingOverrides,
+      originalRaw: this.state.originalRaw,
+      subtitleBusy: false,
+    });
+  }
+  /** One validated update/save; an obsolete preview can never overwrite a newer draft. */
+  applyTimingCorrections(
+    changes: readonly TimingCorrection[],
+    expected: SubtitleDraftState,
+    duration?: number,
+  ) {
+    if (this.state !== expected || !this.state.ready) throw new Error("STALE_TIMING");
+    const byId = new Map(this.state.cues.map(cue => [cue.id, cue]));
+    const seen = new Set<string>();
+    for (const change of changes) {
+      const cue = byId.get(change.id);
+      if (
+        !cue ||
+        cue.startMs === null ||
+        cue.endMs === null ||
+        seen.has(change.id) ||
+        !Number.isSafeInteger(change.startMs) ||
+        !Number.isSafeInteger(change.endMs) ||
+        change.startMs < 0 ||
+        change.endMs <= change.startMs ||
+        (duration !== undefined && (!Number.isFinite(duration) || change.endMs > duration))
+      )
+        throw new Error("INVALID_TIMING");
+      seen.add(change.id);
+    }
+    if (!changes.length) return;
+    this.timingPreviews.delete(captionCacheKey(this.state.sourceUrl, this.language));
+    const corrections = new Map(changes.map(change => [change.id, change]));
+    const cues = this.state.cues.map(cue => ({ ...cue, ...corrections.get(cue.id) }));
+    const timingOverrides = { ...this.state.timingOverrides };
+    for (const { id, startMs, endMs } of changes) timingOverrides[id] = { startMs, endMs };
+    ++this.captionVersion;
+    this.update({
+      raw: serializeDraftCues(cues),
+      cues,
+      timingOverrides,
+      originalRaw: this.state.originalRaw,
+      subtitleBusy: false,
+    });
+  }
+  restoreOriginal() {
+    this.timingPreviews.delete(captionCacheKey(this.state.sourceUrl, this.language));
+    this.update({ raw: this.state.originalRaw, pendingCaption: null });
+  }
+  resolveCaption(useNew: boolean) {
+    const next = this.state.pendingCaption;
+    if (!next) return;
+    ++this.captionVersion;
+    if (useNew) {
+      this.revisions.push({
+        key: captionCacheKey(this.state.sourceUrl, this.language),
+        raw: this.state.raw,
+        originalRaw: this.state.originalRaw,
+        cues: this.state.cues,
+        timingOverrides: this.state.timingOverrides,
+      });
+      this.revisions = this.revisions.slice(-10);
+    }
+    if (useNew)
+      this.update({
+        raw: next.raw,
+        captionSource: next.source,
+        sourceUrl: next.url,
+        title: next.title || this.state.title,
+        fileName: next.fileName,
+        pendingCaption: null,
+        subtitleTone: "success",
+        subtitleStatus: "",
+      });
+    else this.update({ pendingCaption: null });
+  }
+  exportSaved() {
+    return {
+      version: 1 as const,
+      ...(this.timingPreviews.size ? { timingPreviews: [...this.timingPreviews.entries()] } : {}),
+      entries: [...this.cache.entries()],
+      revisions: this.revisions,
+      latest: { sourceUrl: this.state.sourceUrl, title: this.state.title, language: this.language },
+    };
+  }
+  hydrateSaved(saved: ReturnType<SubtitleDraft["exportSaved"]>) {
+    if (saved?.version !== 1 || !Array.isArray(saved.entries)) return;
+    if (Array.isArray(saved.timingPreviews))
+      for (const [key, value] of saved.timingPreviews.slice(-10))
+        if (typeof key === "string" && value && typeof value.raw === "string")
+          this.timingPreviews.set(key, value);
+    this.revisions = saved.revisions ?? [];
+    for (const [key, value] of saved.entries)
+      if (typeof key === "string" && value && typeof value.raw === "string" && value.source)
+        this.cache.set(key, value);
+    // A manually owned source survives an unrelated selected browser tab.
+    const latest = saved.latest;
+    const manual = this.cache.get(captionCacheKey(latest.sourceUrl, latest.language));
+    const restoreManual = manual?.source.origin === "manual";
+    const sourceUrl = restoreManual ? latest.sourceUrl : this.state.sourceUrl || latest.sourceUrl;
+
+    const cached = this.cache.get(captionCacheKey(sourceUrl, this.language));
+    if (cached && !this.state.raw)
+      this.update({
+        raw: cached.raw,
+        originalRaw: cached.originalRaw ?? cached.raw,
+        cues: cached.cues,
+        timingOverrides: cached.timingOverrides,
+        captionSource: cached.source,
+        fileName: cached.fileName,
+        sourceUrl,
+        title: sourceUrl === latest.sourceUrl ? latest.title : this.state.title,
+        subtitleTone: "success",
+      });
   }
   setTitle(title: string) {
     ++this.metadataVersion;
@@ -206,6 +546,10 @@ export class SubtitleDraft {
       this.manualTitle = false;
       this.update({
         raw: cached?.raw ?? "",
+        originalRaw: cached?.originalRaw ?? cached?.raw ?? "",
+        cues: cached?.cues,
+        timingOverrides: cached?.timingOverrides,
+        pendingCaption: null,
         fileName: cached?.fileName ?? "",
         captionSource: cached?.source ?? null,
         sourceUrl: activeVideo.url,
@@ -352,22 +696,34 @@ export class SubtitleDraft {
     this.set("videoRecoveryUrl", "");
     const cached = this.cache.get(captionCacheKey(this.state.sourceUrl, language));
     if (cached) {
-      this.set("raw", cached.raw);
-      this.set("fileName", cached.fileName);
-      this.set("captionSource", cached.source);
+      this.update({
+        raw: cached.raw,
+        originalRaw: cached.originalRaw ?? cached.raw,
+        cues: cached.cues,
+        timingOverrides: cached.timingOverrides,
+        pendingCaption: null,
+        fileName: cached.fileName,
+        captionSource: cached.source,
+        metadataBusy: false,
+        subtitleTone: cached.source.origin === "manual" ? "neutral" : "success",
+        subtitleStatus: subtitleMessage(
+          cached.source.origin === "manual"
+            ? this.subtitleUi.manualLanguageReady
+            : this.subtitleUi.success,
+          {
+            language: learningLanguageName(language, this.locale),
+            count: cached.raw.includes("-->")
+              ? parseSubtitles(cached.raw).length
+              : parsePlainText(cached.raw).length,
+          },
+        ),
+      });
+      // Switching back must work even if the video reader or network is unavailable.
+      // An explicit refresh remains available when the user wants new captions.
+      return;
     } else {
       // Keep the old draft visible; its source-language identity prevents generation.
       this.set("captionSource", null);
-    }
-    if (cached?.source.origin === "manual") {
-      this.set("subtitleTone", "neutral");
-      this.set(
-        "subtitleStatus",
-        subtitleMessage(this.subtitleUi.manualLanguageReady, {
-          language: learningLanguageName(language, this.locale),
-        }),
-      );
-      return;
     }
     if (!cached && previousOrigin === "manual" && this.state.raw.trim()) {
       this.set("subtitleTone", "missing");
@@ -406,7 +762,8 @@ export class SubtitleDraft {
       return;
     const request = ++this.captionVersion;
     let attemptedUrl = "";
-    this.set("captionSource", null);
+    const previousCaption = this.state.captionSource;
+    // Keep the current transcript usable if a refresh fails before replacement.
     this.set("subtitleBusy", true);
     this.set("subtitleTone", "loading");
     this.set(
@@ -474,6 +831,25 @@ export class SubtitleDraft {
         origin: "video",
         actualLanguage: fetched.language,
       };
+      if (
+        this.state.edited &&
+        previousCaption?.language === language &&
+        previousCaption.sourceKey === source.sourceKey
+      ) {
+        this.update({
+          pendingCaption: {
+            raw: fetched.text,
+            source,
+            url: actualUrl,
+            title: videoTitle ?? "",
+            fileName: "",
+          },
+          captionSource: previousCaption,
+          subtitleTone: "success",
+          subtitleStatus: "",
+        });
+        return;
+      }
       this.cache.set(captionCacheKey(actualUrl, language), {
         raw: fetched.text,
         fileName: "",
@@ -555,6 +931,18 @@ export class SubtitleDraft {
       sourceKey: videoSourceKey(this.state.sourceUrl),
       language: this.language,
     };
+    if (this.state.edited) {
+      this.update({
+        pendingCaption: {
+          raw: text,
+          source,
+          url: this.state.sourceUrl,
+          title: this.state.title,
+          fileName: "",
+        },
+      });
+      return;
+    }
     this.set("raw", text);
     this.set("captionSource", source);
     this.set("fileName", "");
@@ -595,11 +983,27 @@ export class SubtitleDraft {
       return;
     }
     if (request !== this.captionVersion) return;
+    if (/\.(srt|vtt)$/i.test(file.name) && !parseSubtitles(text).length) {
+      this.set("error", this.subtitleUi.unavailable);
+      return;
+    }
     const source: CaptionProvenance = {
       origin: "manual",
       sourceKey: videoSourceKey(this.state.sourceUrl),
       language: this.language,
     };
+    if (this.state.edited) {
+      this.update({
+        pendingCaption: {
+          raw: text,
+          source,
+          url: this.state.sourceUrl,
+          title: this.state.title,
+          fileName: file.name,
+        },
+      });
+      return;
+    }
     this.cache.set(captionCacheKey(this.state.sourceUrl, this.language), {
       raw: text,
       fileName: file.name,

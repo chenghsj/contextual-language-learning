@@ -8,7 +8,7 @@ import {
   type JobSummary,
   type LearningDocument,
   type PlaybackOverride,
-} from "@immersive/core";
+} from "@contextual/core";
 
 export const LessonJobRecordSchema = z.object({
   schemaVersion: z.literal(1),
@@ -35,6 +35,7 @@ export interface JobRepository {
 }
 
 export interface DocumentRepository {
+  delete(id: string): Promise<void>;
   get(id: string): Promise<LearningDocument | null>;
   list(limit?: number): Promise<LearningDocument[]>;
   save(document: LearningDocument, markdown: string): Promise<void>;

@@ -3,8 +3,47 @@ import assert from "node:assert/strict";
 import { piFeedback, type PiFeedbackContext } from "./pi-feedback";
 import { piCopy } from "./pi";
 import { translate, type UiLocale } from "./messages";
+import { playbackTimingMessages } from "./playback-timing";
 
 const locales: UiLocale[] = ["en", "zh-TW", "zh-CN", "ja", "ko"];
+test("system credential failures provide localized setup guidance", () => {
+  const linux =
+    "Linux Secret Service is unavailable or locked. Install secret-tool (libsecret-tools).";
+  for (const locale of locales) {
+    const feedback = piFeedback(locale, linux);
+    assert.match(feedback.message, /secret-tool/);
+    assert.equal(feedback.detail, linux);
+    for (const error of [
+      "macOS Keychain is unavailable or access was denied.",
+      "Windows DPAPI credential storage is unavailable.",
+    ]) {
+      const result = piFeedback(locale, error);
+      assert.equal(result.detail, error);
+      assert.notEqual(result.message, error);
+    }
+  }
+});
+test("playback timing confirmations and errors stay direct and follow the UI locale", () => {
+  for (const sourceLocale of locales)
+    for (const locale of locales) {
+      for (const key of [
+        "loopRangeSaved",
+        "loopRangeReset",
+        "invalidLoopRange",
+        "positionUnavailable",
+      ] as const) {
+        assert.deepEqual(
+          piFeedback(
+            locale,
+            playbackTimingMessages[sourceLocale][key],
+            key === "loopRangeSaved" || key === "loopRangeReset" ? "event" : "error",
+          ),
+          { message: playbackTimingMessages[locale][key] },
+          `${sourceLocale} -> ${locale}: ${key} must not be classified as an AI service message`,
+        );
+      }
+    }
+});
 test("operation abort is not treated as login cancellation", () => {
   assert.equal(
     piFeedback("zh-TW", "This operation was aborted", "generation").message,
@@ -111,6 +150,38 @@ test("runtime and API failures are localized at every feedback boundary", () => 
   assert.match(piFeedback("zh-TW", "HTTP 429 rate limit").message, /過於頻繁/);
   assert.match(piFeedback("zh-TW", "insufficient_quota").message, /額度/);
   assert.equal(piFeedback("ko", "HTTP 401 unauthorized").detail, "HTTP 401 unauthorized");
+});
+
+test("model denial and unsupported requests have distinct feedback without guessing from generic HTTP status", () => {
+  for (const locale of locales) {
+    const denied = piFeedback(locale, "HTTP 403 model_access_denied", "generation");
+    const unsupported = piFeedback(locale, "model_not_supported", "generation");
+    assert.equal(denied.detail, "HTTP 403 model_access_denied");
+    assert.equal(unsupported.detail, "model_not_supported");
+    assert.notEqual(denied.message, unsupported.message);
+    assert.notEqual(denied.message, piFeedback(locale, "HTTP 403", "generation").message);
+    const warning = piFeedback(locale, "Synthetic refresh HTTP 503", "modelRefresh");
+    assert.equal(warning.detail, "Synthetic refresh HTTP 503");
+    assert.notEqual(
+      warning.message,
+      piFeedback(locale, "Synthetic refresh HTTP 503", "models").message,
+    );
+  }
+  assert.match(piFeedback("zh-TW", "model_access_denied", "generation").message, /帳號權限/);
+  assert.match(
+    piFeedback("zh-TW", "model_not_supported", "generation").message,
+    /重新整理模型清單/,
+  );
+  assert.match(
+    piFeedback("zh-TW", "HTTP 429 model_access_denied", "generation").message,
+    /過於頻繁/,
+  );
+  assert.match(
+    piFeedback("zh-TW", "insufficient_quota model_access_denied", "generation").message,
+    /額度/,
+  );
+  assert.match(piFeedback("zh-TW", "HTTP 401 unauthorized", "generation").message, /重新連接/);
+  assert.match(piFeedback("zh-TW", "Device authorization was denied.").message, /登入|授權/);
 });
 test("existing application feedback follows locale changes without replacing dynamic identifiers", () => {
   assert.equal(piFeedback("ja", piCopy["zh-TW"].cancelled).message, piCopy.ja.cancelled);

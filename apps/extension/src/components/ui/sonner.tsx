@@ -7,7 +7,7 @@ import { Toaster as Sonner, type ToasterProps } from "sonner";
 const Toaster = ({ theme = "system", toastOptions, ...props }: ToasterProps) => (
   <Sonner
     theme={theme}
-    className="toaster group"
+    className="toaster group pointer-events-auto"
     toastOptions={{
       classNames: {
         toast:
@@ -17,6 +17,12 @@ const Toaster = ({ theme = "system", toastOptions, ...props }: ToasterProps) => 
         cancelButton: "group-[.toast]:bg-muted group-[.toast]:text-muted-foreground",
       },
       ...toastOptions,
+      style: {
+        fontFamily: "var(--font-sans)",
+        fontSize: "var(--text-ui-body)",
+        lineHeight: "var(--text-ui-body--line-height)",
+        ...toastOptions?.style,
+      },
     }}
     {...props}
   />

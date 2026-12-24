@@ -1,11 +1,9 @@
-import {
-  notifyAnalysisComplete,
-  notifyLessonOutcome,
-  notificationDestination,
-} from "./native/analysis-notifications";
+import { openNotificationDestination } from "./native/notification-navigation";
+import { notifyAnalysisComplete, notifyLessonOutcome } from "./native/analysis-notifications";
 import { fetchNetflixCaptionText } from "./video/netflix-caption-fetch";
 import { validateNetflixCaptionSender } from "./video/netflix-caption-sender";
 import { installGenerationController } from "./native/generation-controller";
+import { installSpeechDownloadController } from "./native/speech-download-controller";
 
 chrome.runtime.onMessage.addListener((incoming: unknown, sender, respond) => {
   if (
@@ -66,11 +64,11 @@ void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch((
 });
 
 // Long-running generation must belong to the worker, never to the Side Panel.
-if ("onConnect" in chrome.runtime)
-  installGenerationController(
+if ("onConnect" in chrome.runtime) {
+  const gateway = installGenerationController(
     chrome.runtime,
-    (jobId, title, documentId) => {
-      void notifyAnalysisComplete(jobId, title, documentId).catch(() => {
+    (jobId, title, documentId, kind) => {
+      void notifyAnalysisComplete(jobId, title, documentId, kind).catch(() => {
         /* System notifications may be disabled. */
       });
     },
@@ -78,15 +76,22 @@ if ("onConnect" in chrome.runtime)
       void notifyLessonOutcome(jobId, title, outcome).catch(() => {});
     },
   );
+  installSpeechDownloadController(gateway);
+}
 
-// Open a durable extension page even when the Side Panel is closed.
+// Cache the destination window before the click to keep sidePanel.open inside the user gesture.
+let notificationWindowId: number | undefined;
+void chrome.windows
+  ?.getLastFocused()
+  .then(window => {
+    notificationWindowId = window.id;
+  })
+  .catch(() => {});
+chrome.windows?.onFocusChanged.addListener(id => {
+  if (id !== chrome.windows.WINDOW_ID_NONE) notificationWindowId = id;
+});
 function openNotification(id: string): void {
-  const destination = notificationDestination(id);
-  if (!destination) return;
-  void chrome.tabs
-    .create({ url: chrome.runtime.getURL(destination) })
-    .then(() => chrome.notifications.clear(id))
-    .catch(() => {});
+  void openNotificationDestination(id, notificationWindowId).catch(() => {});
 }
 chrome.notifications.onClicked.addListener(openNotification);
 chrome.notifications.onButtonClicked.addListener(id => openNotification(id));

@@ -1,8 +1,8 @@
 import {
-  LearningDocumentSchema,
+  readLearningDocument,
   type LearningDocument,
   type PlaybackOverride,
-} from "@immersive/core";
+} from "@contextual/core";
 import { toMarkdown } from "../generation/markdown";
 import type { StoragePorts, DocumentPublisher } from "./ports";
 import { publishSavedJob, publishRevision } from "./publish";
@@ -15,6 +15,14 @@ export function createDocumentSync(
   adapters: { publisher?: DocumentPublisher; backup?: BackupPublisher } = {},
 ) {
   return {
+    deleteLocal: (id: string) =>
+      serializeDocument(storage, id, async () => {
+        const record = await storage.jobs.getRecord(id);
+        if (record && record.summary.status !== "completed")
+          throw new Error("Only completed lessons can be deleted");
+        // Favorites own independent snapshots; their records and sync state stay intact.
+        await storage.documents.delete(id);
+      }),
     publish: (id: string) => publishSavedJob(storage, id, adapters.publisher),
     backup: (id: string) => backupSavedJob(storage, id, adapters.backup),
     saveCalibration: (
@@ -78,7 +86,7 @@ export function createDocumentSync(
       serializeDocument(storage, id, () => storage.jobs.deleteHistory(id)),
     restore: (id: string, load: () => Promise<LearningDocument>) =>
       serializeDocument(storage, id, async () => {
-        const document = LearningDocumentSchema.parse(await load());
+        const document = readLearningDocument(await load());
         if (document.id !== id) throw new Error("Restored lesson identity mismatch");
         const existing = await storage.documents.get(document.id);
         if (existing && documentRevision(existing) !== documentRevision(document))

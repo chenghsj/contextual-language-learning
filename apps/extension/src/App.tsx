@@ -1,14 +1,80 @@
+import { rememberCustomModelId } from "./lib/custom-models";
+import { FavoritesLibrary } from "./components/favorites-library";
+import { getFavoritesStore } from "./lib/favorites-store";
+import { sameFavoriteCollection } from "./native/favorite-chunks";
+import { favoritesCopy } from "./i18n/favorites";
+import { ContextualSceneReader } from "./components/contextual-scene-reader";
+import { getJobPreview, type JobPreviewInfo } from "./native/host-client";
+import { createPreviewSession } from "./native/preview-session";
+import { generationPreviewCopy } from "./i18n/generation-preview";
+import { VideoLibrary } from "./components/video-library";
+import { NOTIFICATION_ROUTE_KEY } from "./native/notification-navigation";
+import { wasOperationCancelled } from "./lib/operation-cancellation";
+import { DriveAccountMismatchError } from "./lib/drive-reconnection";
+import { notificationDestination } from "./native/analysis-notifications";
+import { useCreateFlow } from "./hooks/use-create-flow";
+import { CreateFrame } from "./components/create-frame";
+import { AppearancePreferences } from "./components/appearance-preferences";
+import { connectDriveAndVerify } from "./lib/drive-connection";
+import { useJobHistoryRefresh } from "./hooks/use-job-history-refresh";
+import { VideoMetadataButton } from "./components/video-metadata-button";
+import { ActionFeedbackButton } from "./components/action-feedback-button";
+import { backupFeedbackResult, isRetiredBackup } from "./lib/backup-feedback";
+import { SystemSpeechProvider } from "./components/system-speech";
+import {
+  SpeechDownloadsProvider,
+  useSpeechDownloads,
+  useSpeechDownloadSnapshot,
+} from "./components/speech-downloads-provider";
+import { isSpeechDownloadActive, type SpeechDownloadTask } from "@contextual/core";
+import { speechDownloadTaskText } from "./i18n/speech-download-task";
+import { speechDownloadCopy } from "./i18n/speech-downloads";
+import { RequestBackupSwitch } from "./components/request-backup-switch";
+import { RequestFolderSelection } from "./components/request-folder-selection";
+import { backupSettingsCopy } from "./i18n/backup-settings";
+import { CancellationNotice } from "./components/cancellation-notice";
+import { RequestModelSelection } from "./components/request-model-selection";
+import { GenerationEstimate } from "./components/generation-estimate";
+import { createFlowCopy } from "./i18n/create-flow";
+import { Sheet, SheetContent, SheetTitle, SheetTitleRow } from "./components/ui/sheet";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "./components/ui/tabs";
+import { cleanVideoTitle } from "./video/metadata";
 import { subtitleLayoutCopy } from "./i18n/subtitle-layout";
 import { useSubtitleDraft } from "./hooks/use-subtitle-draft";
+import { useVideoConnection } from "./hooks/use-video-connection";
 import { usePlatformVideoNotice } from "./hooks/use-platform-video-notice";
+import {
+  VideoConnectionNotice,
+  VideoConnectionReloadButton,
+} from "./components/video-connection-notice";
+import { IconTooltip, restoreFocusWithoutTooltip } from "./components/icon-tooltip";
+import { AnalysisRangePicker } from "./components/analysis-range";
+import { analysisRangeCopy } from "./i18n/analysis-range";
+import { CustomPrompt } from "./components/custom-prompt";
+import { exportMarkdown } from "./lib/export-markdown";
+import { DeferredView, deferView } from "./components/deferred-view";
+import { ExecutionDetails } from "./components/execution-details";
+import { customContentCopy } from "./i18n/custom-content";
+import { Dialog, DialogContent, DialogHeader, DialogDescription } from "./components/ui/dialog";
+import { DialogTitleBar } from "./components/dialog-title-bar";
 import { HeaderActions } from "./components/header-actions";
+import { PageHeading } from "./components/page-heading";
 import { PageSection } from "./components/page-section";
-import { GenerationService } from "./components/generation-service";
-import { GenerationStatus } from "./components/generation-status";
+import { activityCopy } from "./i18n/activity";
 import { sidePanelLayoutCopy } from "./i18n/side-panel-layout";
 import { settingsLayoutCopy } from "./i18n/settings-layout";
+import { motionCopy } from "./i18n/motion";
+import { type MotionPreference } from "./lib/motion";
+import { useContentMotion, useMotionPreference } from "./hooks/use-content-motion";
 import { NotificationSettings } from "./components/notification-settings";
-import { ArrowLeft, ChevronRight, Check, LoaderCircle } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronRight,
+  Check,
+  LoaderCircle,
+  ExternalLink,
+  FolderOpen,
+} from "lucide-react";
 import { piFeedback } from "./i18n/pi-feedback";
 import { SubtitleImport } from "./components/subtitle-import";
 import { Switch } from "./components/ui/switch";
@@ -17,30 +83,39 @@ import { Disclosure } from "./components/disclosure";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   withSentenceTiming,
+  favoriteReaderDocument,
+  customFavoriteReaderDocument,
+  type CustomFavoriteSnapshot,
+  type FavoriteSnapshot,
+  type FavoriteSummary,
+  type FavoriteReaderDocument,
+  CustomGenerationRequestSchema,
+  type CustomDocument,
+  type CustomContentSummary,
+  type CustomDriveSummary,
+  type ExecutionMetadata,
   LearningDocumentSchema,
   HOST_PROTOCOL_VERSION,
   LEARNING_LANGUAGES,
-  EXPLANATION_LANGUAGES,
+  type LearningLanguage,
   levelsForTargetLanguage,
+  UNRESTRICTED_LEVEL,
   defaultLevelForTargetLanguage,
   type AgentInfo,
   type AgentModel,
-  type GenerationRequest,
   type JobSummary,
   type BackupSettings,
   type Destination,
   type DriveAccount,
   type DriveLessonSummary,
   type LessonSummary,
-  type DuplicateMatch,
   type AgentSettings,
   type HostMessage,
   type LearningDocument,
   type LearningProfile,
-} from "@immersive/core";
+} from "@contextual/core";
 import { getVideoAdapter } from "./video";
 import { contextualGenerationProfile, normalizeLessonLength } from "./lib/contextual-profile";
-import { buildGenerationRequest } from "./lib/generation-request";
 import { type RepeatOption } from "./lib/loop-preferences";
 import { videoMetadataMessages } from "./i18n/video-metadata";
 import {
@@ -53,22 +128,26 @@ import {
   subtitleLanguageMatches,
   videoSourceKey,
 } from "./video/caption-provenance";
-import { getActiveWindowTab } from "./video/tab";
-import { getDocument, nativeOnce as sendHostRequest, type OnceRequest } from "./native/host-client";
+import { getActiveWindowTab, openOrFocusVideoTab } from "./video/tab";
+import {
+  getDocument,
+  getFavorite,
+  getCustomResource,
+  nativeOnce as sendHostRequest,
+  type OnceRequest,
+} from "./native/host-client";
 import { AiModelSelection } from "./components/ai-model-selection";
-import { PiSettings } from "./components/pi-settings";
 import { agentDisplayName } from "./i18n/agent-display";
 import { piCopy } from "./i18n/pi";
 import { HostConnectionSettings } from "./components/host-connection-settings";
 import { hostConnectionCopy } from "./i18n/host-connection";
 import { isPiProviderId } from "./agent-selection";
-import { GenerationSession } from "./native/generation-session";
+import { GenerationSession, type GenerationState } from "./native/generation-session";
 import { AlertCircle } from "lucide-react";
 import { SidePanelNavigation, type SidePanelPage } from "./components/side-panel-navigation";
 import { Button } from "./components/ui/button";
 import { AppPanel } from "./components/app-panel";
 import { TaskHistory, jobStatusKeys } from "./components/task-history";
-import { VideoLibrary } from "./components/video-library";
 import { Input } from "./components/ui/input";
 import {
   Select,
@@ -80,19 +159,15 @@ import {
 } from "./components/ui/select";
 import { SearchableSelectField } from "./components/searchable-select-field";
 import { Badge } from "./components/ui/badge";
-import { ContextualSceneReader } from "./components/contextual-scene-reader";
 import { NoticeViewport } from "./components/notice-viewport";
 import { toast } from "sonner";
 import { SettingInfo } from "./components/setting-info";
-import { learningSettingsCopy, levelHint } from "./i18n/learning-settings";
+import { learningSettingsCopy, levelHint, learningLevelLabel } from "./i18n/learning-settings";
 import { agentModelPreferenceKey, savedAgentModel } from "./i18n/agent-model-preferences";
 import { translate, type MessageKey, type MessageParams } from "./i18n/messages";
 import {
   getBrowserLocale,
-  isLocalePreference,
-  isThemePreference,
   resolveTheme,
-  nativeLanguageName,
   learningLanguageName,
   learningLanguageOptions,
   explanationLanguageName,
@@ -103,33 +178,80 @@ import {
 
 import { getPreferencesStore } from "./lib/preferences-store";
 
+const SubtitleEditor = deferView(() =>
+  import("./components/subtitle-editor").then(module => ({ default: module.SubtitleEditor })),
+);
+const DriveBackupSettings = deferView(() =>
+  import("./components/drive-backup-settings").then(module => ({
+    default: module.DriveBackupSettings,
+  })),
+);
+const SpeechSettingsPanel = deferView(() =>
+  import("./components/speech-settings").then(module => ({ default: module.SpeechSettingsPanel })),
+);
+const SiriVoiceManagerPage = deferView(() =>
+  import("./components/siri-voice-downloads").then(module => ({
+    default: module.SiriVoiceManagerPage,
+  })),
+);
+const PiSettings = deferView(() =>
+  import("./components/pi-settings").then(module => ({ default: module.PiSettings })),
+);
+const CustomViewer = deferView(() =>
+  import("./components/custom-viewer").then(module => ({ default: module.CustomViewer })),
+);
+
 type Page = SidePanelPage;
 type Installed = Record<string, boolean>;
 
-const DEFAULT_PROFILE: LearningProfile = {
+const DEFAULT_PROFILE: LearningProfile = contextualGenerationProfile({
   targetLanguage: "en",
   instructionLanguage: "zh-TW",
   level: "B1",
   sceneCount: 4,
-  contextualExampleCount: 2,
-};
+  contextualExampleCount: 1,
+});
 const DEFAULT_AGENT: AgentSettings = { provider: "", modelId: "" };
 
 export default function App() {
+  const [store] = useState(() => getPreferencesStore(chrome.storage.local, getBrowserLocale()));
+  return (
+    <SpeechDownloadsProvider>
+      <SystemSpeechProvider store={store}>
+        <AppContent />
+      </SystemSpeechProvider>
+    </SpeechDownloadsProvider>
+  );
+}
+
+function AppContent() {
   const [page, setPage] = useState<Page>("create");
+  const [unsavedCredentials, setUnsavedCredentials] = useState(false);
   const [settingsSection, setSettingsSection] = useState<
-    "general" | "ai" | "storage" | "advanced" | null
+    "general" | "ai" | "storage" | "advanced" | "speech-resources" | null
   >(null);
-  const [providerDetail, setProviderDetail] = useState(false);
-  const [returnPage, setReturnPage] = useState<"create" | "lessons" | "lesson">("create");
+  const [speechSettingsLanguage, setSpeechSettingsLanguage] = useState<string | null>(null);
+  const [speechTargetVoice, setSpeechTargetVoice] = useState<{
+    id: string;
+    tab: "installed" | "downloadable";
+  } | null>(null);
+  const speechDownloads = useSpeechDownloads();
+  const downloadSnapshot = useSpeechDownloadSnapshot();
+  const speechManagerHeading = useRef<HTMLHeadingElement>(null);
+  const speechSettingsScroll = useRef(0);
+  const [speechManageFocus, setSpeechManageFocus] = useState(false);
+  const [returnPage, setReturnPage] = useState<"create" | "lessons" | "lesson" | "custom">(
+    "create",
+  );
   const [editingVideo, setEditingVideo] = useState(false);
-  const [temporaryAgent, setTemporaryAgent] = useState<AgentSettings | null>(null);
   const [generationServiceReady, setGenerationServiceReady] = useState(false);
   const [attentionNotificationsEnabled, setAttentionNotificationsEnabled] = useState(true);
   const [browserLocale] = useState(getBrowserLocale);
   const [analysisNotificationsEnabled, setAnalysisNotificationsEnabled] = useState(true);
   const [localePreference, setLocalePreference] = useState<LocalePreference>("auto");
   const [themePreference, setThemePreference] = useState<ThemePreference>("system");
+  const [motionPreference, setMotionPreference] = useState<MotionPreference>("full");
+  useMotionPreference(motionPreference);
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia("(prefers-color-scheme: dark)").matches,
   );
@@ -140,9 +262,41 @@ export default function App() {
   const uiLocale = localePreference === "auto" ? browserLocale : localePreference;
   const layout = settingsLayoutCopy[uiLocale];
   const flow = sidePanelLayoutCopy[uiLocale];
+  const ux = createFlowCopy(uiLocale);
+  const localeRef = useRef(uiLocale);
+  localeRef.current = uiLocale;
+  useEffect(
+    () =>
+      speechDownloads.subscribeNotices(task => {
+        if (task.progress.status === "completed")
+          toast.success(
+            speechDownloadTaskText(localeRef.current, "noticeCompleted", { name: task.voice.name }),
+          );
+        if (task.progress.status === "failed")
+          toast.error(
+            speechDownloadTaskText(localeRef.current, "noticeFailed", { name: task.voice.name }),
+          );
+      }),
+    [speechDownloads],
+  );
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const overlay = page === "settings" || page === "activity";
+  const basePage = overlay ? returnPage : page;
+  const sheetPage = useRef<"settings" | "activity">("settings");
+  if (overlay) sheetPage.current = page;
+  const sheetOrigin = useRef("header-settings");
+  if (overlay)
+    sheetOrigin.current =
+      returnPage === "lesson" || returnPage === "custom"
+        ? returnPage === "custom"
+          ? "custom-reader-options"
+          : "reader-options"
+        : page === "settings"
+          ? "header-settings"
+          : "header-activity";
   const subtitleUi = subtitleAcquisition[uiLocale];
   const subtitleLayout = subtitleLayoutCopy[uiLocale];
-  const [subtitlePreview, setSubtitlePreview] = useState(false);
   const metadataUi = videoMetadataMessages[uiLocale];
   const settingsCopy = learningSettingsCopy[uiLocale];
   const t = useCallback(
@@ -156,15 +310,16 @@ export default function App() {
   }));
   const [explanationLanguageMode, setExplanationLanguageMode] = useState<"auto" | "custom">("auto");
   const [agent, setAgent] = useState<AgentSettings>(DEFAULT_AGENT);
-  const generationAgent = temporaryAgent ?? agent;
   const [providerSettings, setProviderSettings] = useState<
-    Record<string, Pick<AgentSettings, "modelId" | "thinkingLevel">>
+    Record<string, Pick<AgentSettings, "modelId" | "thinkingLevel" | "customModel">>
   >({});
+  const [customModels, setCustomModels] = useState<Record<string, string[]>>({});
   const [agentModelPreferences, setAgentModelPreferences] = useState<Record<string, string>>({});
   const [modelOptions, setModelOptions] = useState<AgentModel[]>([]);
   const modelCatalogProviderRef = useRef("");
   const [modelBusy, setModelBusy] = useState(false);
   const [modelNotice, setModelNotice] = useState("");
+  const [modelWarning, setModelWarning] = useState("");
   const [modelRefreshVersion, setModelRefreshVersion] = useState(0);
   const [installed, setInstalled] = useState<Installed | null>(null);
   const [hostVersion, setHostVersion] = useState<string | null>(null);
@@ -174,41 +329,128 @@ export default function App() {
   const [hostChecked, setHostChecked] = useState(false);
   const [hostLastCheckedAt, setHostLastCheckedAt] = useState<number | null>(null);
   const hostCheckInFlight = useRef(false);
+  const [hostCheckSuccess, setHostCheckSuccess] = useState(false);
   const [agentCatalog, setAgentCatalog] = useState<AgentInfo[]>([]);
   const [document, setDocument] = useState<LearningDocument | null>(null);
+  const [previewInfo, setPreviewInfo] = useState<JobPreviewInfo | null>(null);
+  const previewRef = useRef<JobPreviewInfo | null>(null);
+  const previewConnectionRef = useRef<string | undefined>(undefined);
+  const notifiedPreviewJobs = useRef(new Set<string>());
+  const previewSession = useMemo(
+    () =>
+      createPreviewSession({
+        load: getJobPreview,
+        onSnapshot: ({ info, document }) => {
+          const opening = previewRef.current?.jobId !== info.jobId;
+          const active = info.status === "completed" ? null : info;
+          previewRef.current = active;
+          setPreviewInfo(active);
+          setFavoriteReader(null);
+          setDocument(document);
+          if (opening) setPage("lesson");
+        },
+        onError: error => setError(String(error)),
+      }),
+    [],
+  );
+  useEffect(() => {
+    if (basePage !== "lesson" && previewRef.current) {
+      previewSession.close();
+      previewRef.current = null;
+      setPreviewInfo(null);
+    }
+  }, [basePage, previewSession]);
+  useEffect(() => () => previewSession.close(), [previewSession]);
+  const [libraryView, setLibraryView] = useState<"all" | "favorites">("all");
+  const [favoriteReader, setFavoriteReader] = useState<{
+    document: FavoriteReaderDocument;
+    origin: FavoriteSnapshot["origin"];
+  } | null>(null);
+  const [customFavoriteReader, setCustomFavoriteReader] = useState<CustomFavoriteSnapshot | null>(
+    null,
+  );
+  const favoritesStore = getFavoritesStore();
+  useEffect(() => favoritesStore.connect(), [favoritesStore]);
+  async function openFavorite(summary: FavoriteSummary) {
+    const collection = favoritesStore.getSnapshot().collection;
+    const snapshot = await getFavorite(collection, summary.key);
+    if (!sameFavoriteCollection(collection, favoritesStore.getSnapshot().collection)) return;
+    if (snapshot.snapshotVersion === 2) {
+      setFavoriteReader(null);
+      setCustomFavoriteReader(snapshot);
+      setPage("custom");
+      return;
+    }
+    setCustomFavoriteReader(null);
+    const progressId =
+      "favorite:" +
+      (collection.kind === "local" ? "local" : collection.accountId) +
+      ":" +
+      summary.key;
+    setFavoriteReader({
+      document: favoriteReaderDocument(snapshot, progressId),
+      origin: snapshot.origin,
+    });
+    setPage("lesson");
+  }
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const videoRecovery = usePlatformVideoNotice();
   const [generating, setGenerating] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [jobs, setJobs] = useState<JobSummary[]>([]);
-  const [loadingJobs, setLoadingJobs] = useState(false);
   const [hostBusy, setHostBusy] = useState(false);
   const [localLessons, setLocalLessons] = useState<LessonSummary[]>([]);
   const [cloudLessons, setCloudLessons] = useState<DriveLessonSummary[]>([]);
   const [lessonsBusy, setLessonsBusy] = useState(false);
   const [catalogError, setCatalogError] = useState("");
+  const [catalogErrorAccountId, setCatalogErrorAccountId] = useState<string>();
   const [restoreBusy, setRestoreBusy] = useState<string | null>(null);
   const [destination, setDestination] = useState<Extract<Destination, { kind: "local" }>>({
     kind: "local",
   });
   const [backup, setBackup] = useState<BackupSettings>({ enabled: false });
   const [backupStatus, setBackupStatus] = useState("");
+  const [backupPhase, setBackupPhase] = useState<"checking" | "uploading" | null>(null);
+  const [backupFeedback, setBackupFeedback] = useState<{
+    accountId: string;
+    action: "backup" | "retry";
+    success: boolean;
+  } | null>(null);
+  useEffect(() => {
+    if (!backupFeedback?.success) return;
+    const timer = window.setTimeout(() => setBackupFeedback(null), 2_000);
+    return () => window.clearTimeout(timer);
+  }, [backupFeedback]);
+  const [driveFolderUrl, setDriveFolderUrl] = useState<string | null>(null);
   const [driveConnectError, setDriveConnectError] = useState("");
   const [driveAccounts, setDriveAccounts] = useState<DriveAccount[]>([]);
-  const [driveConfigured, setDriveConfigured] = useState(false);
+  const [driveConfigured, setDriveConfigured] = useState<boolean | null>(null);
   const [driveAccountsLoaded, setDriveAccountsLoaded] = useState(false);
+  const [driveAccountsLoading, setDriveAccountsLoading] = useState(true);
+  const [driveAccountsError, setDriveAccountsError] = useState("");
+  const driveAccountsRequest = useRef(false);
   const [driveAccess, setDriveAccess] = useState<{
     accountId: string;
     status: "checking" | "verified" | "failed";
   } | null>(null);
   const [storageBusy, setStorageBusy] = useState(false);
   const [checking, setChecking] = useState(false);
-  const [duplicateWarning, setDuplicateWarning] = useState<{
-    payload: GenerationRequest;
-    token: string;
-    matches: DuplicateMatch[];
+  const [duplicateWarning, setDuplicateWarning] = useState<GenerationState["duplicate"]>(null);
+  const [customDocument, setCustomDocument] = useState<CustomDocument | null>(null);
+  const [localCustom, setLocalCustom] = useState<CustomContentSummary[]>([]);
+  const [cloudCustom, setCloudCustom] = useState<CustomDriveSummary[]>([]);
+  const [connection, setConnection] = useState<GenerationState["connection"]>();
+  const [cancellations, setCancellations] = useState<NonNullable<GenerationState["cancellations"]>>(
+    {},
+  );
+  const [executionDetails, setExecutionDetails] = useState<{
+    title: string;
+    execution: ExecutionMetadata | null;
+    markdown?: string;
   } | null>(null);
+  const customUi = customContentCopy(uiLocale);
   const [hydrated, setHydrated] = useState(false);
   const [repeat, setRepeat] = useState<RepeatOption>("3");
   const [delay, setDelay] = useState(1);
@@ -221,10 +463,12 @@ export default function App() {
   const lastJobSummaryRef = useRef<JobSummary | null>(null);
   const catalogLoadIdRef = useRef(0);
 
-  const { draft: subtitleDraft, state: draftState } = useSubtitleDraft(
-    profile.targetLanguage,
-    uiLocale,
-  );
+  const {
+    draft: subtitleDraft,
+    state: draftState,
+    saveStatus: subtitleSaveStatus,
+    loaded: subtitlesLoaded,
+  } = useSubtitleDraft(profile.targetLanguage, uiLocale);
   const {
     raw,
     fileName,
@@ -247,26 +491,136 @@ export default function App() {
   } = draftState;
   const subtitleReaderBlocked =
     !!videoRecovery.unavailable || !!videoRecoveryUrl || reloadingVideoTab;
-  subtitleDraft.configure(uiLocale, checking || generating, subtitleReaderBlocked);
+  subtitleDraft.configure(uiLocale, checking, subtitleReaderBlocked);
   useEffect(() => {
     if (draftState.error) setError(draftState.error);
   }, [draftState.error]);
+  const autoCaptionAttempts = useRef(new Set<string>());
+  useEffect(() => {
+    if (
+      !subtitlesLoaded ||
+      subtitleBusy ||
+      metadataBusy ||
+      raw.trim() ||
+      subtitleReaderBlocked ||
+      checking
+    )
+      return;
+    const key = captionCacheKey(sourceUrl, profile.targetLanguage);
+    if (
+      !sourceUrl ||
+      !getVideoAdapter(sourceUrl).fetchSubtitles ||
+      autoCaptionAttempts.current.has(key)
+    )
+      return;
+    autoCaptionAttempts.current.add(key);
+    void subtitleDraft.fetchSubtitles();
+  }, [
+    subtitlesLoaded,
+    subtitleBusy,
+    metadataBusy,
+    sourceUrl,
+    raw,
+    profile.targetLanguage,
+    subtitleReaderBlocked,
+    checking,
+  ]);
   const subtitleState = subtitleBusy
     ? "loading"
-    : subtitleStatus && (subtitleTone === "missing" || subtitleTone === "error")
-      ? "error"
-      : captionsReady
-        ? "ready"
+    : captionsReady
+      ? "ready"
+      : subtitleStatus && (subtitleTone === "missing" || subtitleTone === "error")
+        ? "error"
         : raw.trim()
           ? "error"
           : "idle";
-  useEffect(() => {
-    setSubtitlePreview(false);
-  }, [raw, sourceUrl, profile.targetLanguage]);
   const platform = getVideoAdapter(sourceUrl).id;
   // A valid saved source remains actionable when the Side Panel temporarily loses its tab context.
   const subtitlePlatform = getVideoAdapter(activeVideo?.url ?? sourceUrl).id;
-  const readerAdapter = getVideoAdapter(document?.source.url);
+  const showVideoRecovery =
+    subtitleReaderBlocked && (subtitlePlatform === "netflix" || subtitlePlatform === "youtube");
+  const currentSubtitleTracks =
+    !trackBusy &&
+    trackInfo?.status === "available" &&
+    trackInfo.sourceKey === videoSourceKey(sourceUrl)
+      ? trackInfo.tracks
+      : null;
+  const subtitleTrackKind = (language: string) => {
+    const matching = currentSubtitleTracks?.filter(track =>
+      subtitleLanguageMatches(language as LearningLanguage, track.language),
+    );
+    return (
+      matching?.find(track => track.kind === "manual")?.kind ??
+      matching?.find(track => track.kind === "auto")?.kind ??
+      matching?.[0]?.kind
+    );
+  };
+  const subtitleTrackLabel = (language: string) => {
+    const kind = subtitleTrackKind(language);
+    return kind === "manual"
+      ? subtitleLayout.originalTrack
+      : kind === "auto"
+        ? subtitleLayout.autoTrack
+        : kind === "translated"
+          ? subtitleLayout.translatedTrack
+          : currentSubtitleTracks
+            ? subtitleLayout.missingTrack
+            : undefined;
+  };
+  const selectedSubtitleKind = subtitleTrackKind(profile.targetLanguage);
+  const subtitleRecoveryCopy = !subtitleStatus
+    ? undefined
+    : typeof subtitleStatus === "string"
+      ? subtitleStatus
+      : subtitlePlatform === "youtube" &&
+          ["CAPTION_EMPTY", "CAPTION_TIMEOUT", "CAPTION_FAILED"].includes(subtitleStatus.code)
+        ? subtitleMessage(
+            selectedSubtitleKind === "translated"
+              ? subtitleLayout.youtubeTranslationRetry
+              : subtitleLayout.youtubeRetry,
+            { language: learningLanguageName(subtitleStatus.language, uiLocale) },
+          )
+        : subtitleFailureMessage(uiLocale, subtitleStatus);
+  const analysisAdapter = getVideoAdapter(sourceUrl);
+  const videoConnection = useVideoConnection(analysisAdapter, sourceUrl, activeVideo?.tabId);
+  const videoDurationMs = videoConnection.durationMs;
+  const createFlow = useCreateFlow({
+    source: {
+      url: sourceUrl,
+      title,
+      raw,
+      originalRaw: draftState.originalRaw,
+      activeVideoUrl: activeVideo?.url,
+      cues,
+      captionsReady,
+      subtitleBusy,
+      loaded: subtitlesLoaded,
+      videoDurationMs,
+    },
+    profile,
+    defaults: { agent, destination, backup },
+    hydrated,
+    locale: uiLocale,
+    initialLocale: browserLocale,
+    session: generationSession,
+    onProfile: setProfile,
+    onTitle: value => subtitleDraft.setTitle(value),
+    onError: setError,
+  });
+  const {
+    createStep,
+    subtitlePreview,
+    contentMode,
+    customPrompt,
+    customContext,
+    analysisSelection,
+    requestDestination,
+    requestBackup,
+  } = createFlow.state;
+  const { generationAgent, analysisDurationMs, estimatePayload } = createFlow;
+  const readerAdapter = getVideoAdapter(
+    favoriteReader?.document.source.url ?? document?.source.url,
+  );
   const selectedDriveId = backup.accountId ?? driveAccounts[0]?.id;
   const driveAccessVerified =
     !!selectedDriveId &&
@@ -276,27 +630,49 @@ export default function App() {
     installed !== null &&
     hostSdkMode &&
     hostProtocolVersion === HOST_PROTOCOL_VERSION &&
-    hostVersion === chrome.runtime.getManifest().version;
+    hostVersion === chrome.runtime.getManifest().version &&
+    !["failed", "incompatible", "reconnecting"].includes(connection?.status ?? "");
   useEffect(() => {
-    void preferencesStore.load().then(saved => {
-      setProfile(saved.profile);
-      setExplanationLanguageMode(saved.explanationLanguageMode);
-      setAgent(saved.agent ?? DEFAULT_AGENT);
-      setProviderSettings(saved.providerSettings);
-      setAgentModelPreferences(saved.agentModelPreferences);
-      setDestination(saved.destination);
-      setBackup(saved.backup);
-      setAttentionNotificationsEnabled(saved.attentionNotificationsEnabled);
-      setAnalysisNotificationsEnabled(saved.analysisNotificationsEnabled);
-      setLocalePreference(saved.uiLocalePreference);
-      setThemePreference(saved.themePreference);
-      setRepeat(saved.repeat);
-      setDelay(saved.delay);
-      setSceneRepeat(saved.sceneRepeat);
-      setSceneDelay(saved.sceneDelay);
-      setPlaybackRate(saved.playbackRate);
-      setHydrated(true);
-    });
+    let live = true;
+    setDriveFolderUrl(null);
+    if (hostReady && selectedDriveId) {
+      void nativeOnce({ id: crypto.randomUUID(), type: "driveFolder", accountId: selectedDriveId })
+        .then(reply => {
+          if (live && reply.type === "driveFolder") setDriveFolderUrl(reply.url);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      live = false;
+    };
+  }, [hostReady, selectedDriveId, backupStatus]);
+  const backupJobs = jobs.filter(job => job.backup?.accountId === selectedDriveId);
+  const backupFailed = backupJobs.filter(
+    job => job.backup?.status === "failed" && !isRetiredBackup(job),
+  );
+  function applyPreferences(saved: ReturnType<typeof preferencesStore.current>) {
+    setProfile(contextualGenerationProfile(saved.profile));
+    setExplanationLanguageMode(saved.explanationLanguageMode);
+    setAgent(saved.agent ?? DEFAULT_AGENT);
+    setProviderSettings(saved.providerSettings);
+    setCustomModels(saved.customModels ?? {});
+    setAgentModelPreferences(saved.agentModelPreferences);
+    setDestination(saved.destination);
+    setBackup(saved.backup);
+    setAttentionNotificationsEnabled(saved.attentionNotificationsEnabled);
+    setAnalysisNotificationsEnabled(saved.analysisNotificationsEnabled);
+    setLocalePreference(saved.uiLocalePreference);
+    setThemePreference(saved.themePreference);
+    setMotionPreference(saved.motionPreference);
+    setRepeat(saved.repeat);
+    setDelay(saved.delay);
+    setSceneRepeat(saved.sceneRepeat);
+    setSceneDelay(saved.sceneDelay);
+    setPlaybackRate(saved.playbackRate);
+    setHydrated(true);
+  }
+  useEffect(() => {
+    void preferencesStore.load().then(applyPreferences);
     void refreshDriveAccounts();
     // Resolve the hosting Chrome window on every refresh. Discard stale async results
     // when navigation, activation and Side Panel initialization overlap.
@@ -346,21 +722,52 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = generationSession.subscribe(event => {
       if (event.type === "state") {
+        setConnection(event.state.connection);
+        const nextConnection = event.state.connection?.status;
+        if (nextConnection === "ready" && previewConnectionRef.current !== "ready")
+          previewSession.reconnect();
+        previewConnectionRef.current = nextConnection;
+        setCancellations(event.state.cancellations ?? {});
+        onJobsConnectionStatus(event.state.connection?.status);
         setChecking(event.state.checking);
+        setSubmitting(!!event.state.submitting);
         setDuplicateWarning(event.state.duplicate);
         setGenerating(!!event.state.active);
         if (event.state.lastJobId) lastJobIdRef.current = event.state.lastJobId;
         if (event.state.active?.summary) updateJob(event.state.active.summary);
+        for (const run of event.state.queue ?? []) {
+          if (run.summary) updateJob(run.summary);
+        }
+        return;
+      }
+      if (event.type === "customDocument") {
+        toast.success(customContentCopy(localeRef.current).created, {
+          action: {
+            label: t("openLesson"),
+            onClick: () => void openCustomDocument(event.document.id),
+          },
+        });
+        void loadLessons();
         return;
       }
       if (event.type === "document") {
-        setTemporaryAgent(null);
         receiveGeneratedDocument(event.document);
         return;
       }
       switch (event.type) {
+        case "admitted": {
+          createFlow.admitted(event.job);
+          const ui = activityCopy[localeRef.current];
+          toast.success(ui.addedToQueue, {
+            id: `admitted:${event.job.id}`,
+            description: event.job.sourceTitle,
+            action: { label: ui.viewActivity, onClick: () => openActivity() },
+          });
+          break;
+        }
         case "job":
           updateJob(event.job);
+
           break;
         case "progress":
           setProgress(t("statusProgress", { completed: event.completed, total: event.total }));
@@ -372,9 +779,11 @@ export default function App() {
           break;
         case "backupPublished":
           setBackupStatus(t("backupSaved"));
+          void loadJobs();
           break;
         case "backupFailed":
           setBackupStatus(t("backupFailedMessage"));
+          void loadJobs();
           break;
         case "generationSettled":
         case "backupsFinished":
@@ -409,29 +818,44 @@ export default function App() {
     window.document.documentElement.classList.toggle("dark", activeTheme === "dark");
   }, [uiLocale, themePreference, systemDark]);
 
+  const preferenceRevision = useRef(0);
   useEffect(() => {
-    if (hydrated)
-      void preferencesStore
-        .save({
-          schemaVersion: 2,
-          attentionNotificationsEnabled,
-          analysisNotificationsEnabled,
-          profile,
-          agent: isPiProviderId(agent.provider) ? agent : null,
-          providerSettings,
-          agentModelPreferences,
-          destination,
-          backup,
-          repeat,
-          delay,
-          sceneRepeat,
-          sceneDelay,
-          playbackRate,
-          uiLocalePreference: localePreference,
-          themePreference,
-          explanationLanguageMode,
-        })
-        .catch(error => setError(String(error)));
+    if (hydrated) {
+      const pending: Parameters<typeof preferencesStore.save>[0] = {
+        schemaVersion: 2,
+        attentionNotificationsEnabled,
+        analysisNotificationsEnabled,
+        profile,
+        agent: isPiProviderId(agent.provider) ? agent : null,
+        providerSettings,
+        customModels,
+        agentModelPreferences,
+        destination,
+        backup,
+        repeat,
+        delay,
+        sceneRepeat,
+        sceneDelay,
+        playbackRate,
+        uiLocalePreference: localePreference,
+        themePreference,
+        motionPreference,
+        explanationLanguageMode,
+      };
+      // A rollback restores committed values; do not save that same snapshot again.
+      if (
+        Object.entries(pending).every(
+          ([key, value]) =>
+            JSON.stringify(value) === JSON.stringify(Reflect.get(preferencesStore.current(), key)),
+        )
+      )
+        return;
+      const revision = ++preferenceRevision.current;
+      void preferencesStore.save(pending).catch(error => {
+        if (revision === preferenceRevision.current) applyPreferences(preferencesStore.current());
+        setError(String(error));
+      });
+    }
   }, [
     hydrated,
     attentionNotificationsEnabled,
@@ -439,6 +863,7 @@ export default function App() {
     profile,
     agent,
     providerSettings,
+    customModels,
     agentModelPreferences,
     destination,
     backup,
@@ -449,6 +874,7 @@ export default function App() {
     playbackRate,
     localePreference,
     themePreference,
+    motionPreference,
     explanationLanguageMode,
   ]);
 
@@ -473,20 +899,36 @@ export default function App() {
   }
 
   async function refreshDriveAccounts(): Promise<void> {
+    if (driveAccountsRequest.current) return;
+    driveAccountsRequest.current = true;
+    setDriveAccountsLoading(true);
+    setDriveAccountsLoaded(false);
+    setDriveAccountsError("");
     try {
       const response = await nativeOnce({ id: crypto.randomUUID(), type: "driveAccounts" });
       if (response.type !== "driveAccounts") throw new Error("Unexpected Drive accounts response");
       setDriveAccounts(response.accounts);
       setDriveConfigured(response.configured);
-      // Account choice no longer changes the local lesson destination.
-    } catch {
-      // Local-only use does not require a connected Host or a Google account.
-      setDriveAccounts([]);
-      setDriveConfigured(false);
-    } finally {
       setDriveAccountsLoaded(true);
+      // Account choice no longer changes the local lesson destination.
+    } catch (cause) {
+      setDriveConfigured(null);
+      setDriveAccountsError(
+        cause instanceof Error ? cause.message : backupSettingsCopy(uiLocale).accountsFailed,
+      );
+    } finally {
+      driveAccountsRequest.current = false;
+      setDriveAccountsLoading(false);
     }
   }
+
+  useEffect(() => {
+    if (hostReady) void refreshDriveAccounts();
+  }, [hostReady]);
+
+  useEffect(() => {
+    if (settingsSection === "storage") void refreshDriveAccounts();
+  }, [settingsSection]);
 
   // A remembered OAuth identity is not evidence of current Drive API access.
   // Revalidate the selected account after restore, account switching and panel reopen.
@@ -529,46 +971,69 @@ export default function App() {
     };
   }, [hydrated, driveAccountsLoaded, backup.accountId, driveAccounts, storageBusy]);
 
-  async function chooseFolder(): Promise<void> {
+  async function chooseFolder(forRequest = false): Promise<void> {
     setStorageBusy(true);
     setError("");
     try {
       const response = await nativeOnce({ id: crypto.randomUUID(), type: "chooseFolder" });
       if (response.type !== "folder") throw new Error("Unexpected folder picker response");
-      setDestination({ kind: "local", directory: response.directory });
+      const selected = { kind: "local" as const, directory: response.directory };
+      if (forRequest) createFlow.edit({ requestDestination: selected });
+      else setDestination(selected);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("folderError"));
+      if (!wasOperationCancelled(cause, "folder"))
+        setError(cause instanceof Error ? cause.message : t("folderError"));
     } finally {
       setStorageBusy(false);
     }
   }
 
-  async function connectDrive(): Promise<void> {
+  async function openFolder(): Promise<void> {
+    setStorageBusy(true);
+    try {
+      await nativeOnce({
+        id: crypto.randomUUID(),
+        type: "openFolder",
+        directory: destination.directory,
+      });
+    } catch (cause) {
+      toast.error(layout.openFolderError, {
+        description: cause instanceof Error ? cause.message : undefined,
+      });
+    } finally {
+      setStorageBusy(false);
+    }
+  }
+
+  async function connectDrive(
+    mode: "backup" | "library" = "backup",
+    expectedAccountId?: string,
+  ): Promise<void> {
     setStorageBusy(true);
     setError("");
     setDriveConnectError("");
     try {
-      const response = await nativeOnce({ id: crypto.randomUUID(), type: "driveConnect" });
-      if (response.type !== "driveConnected") throw new Error("Unexpected Google account response");
-      setDriveAccounts(current => [
-        ...current.filter(item => item.id !== response.account.id),
-        response.account,
-      ]);
-      // OAuth proves identity, not Drive API access. Do not turn backup on
-      // until an actual request to the selected Drive account succeeds.
-      const verified = await nativeOnce({
-        id: crypto.randomUUID(),
-        type: "driveValidate",
-        accountId: response.account.id,
+      const account = await connectDriveAndVerify(nativeOnce, {
+        expected: expectedAccountId
+          ? (driveAccounts.find(account => account.id === expectedAccountId) ?? {
+              id: expectedAccountId,
+            })
+          : undefined,
+        onConnected: account =>
+          setDriveAccounts(current =>
+            current.some(existing => existing.id === account.id)
+              ? current.map(existing => (existing.id === account.id ? account : existing))
+              : [...current, account],
+          ),
       });
-      if (verified.type !== "driveValidated")
-        throw new Error("Google Drive access could not be verified.");
-      setDriveAccess({ accountId: response.account.id, status: "verified" });
-      setBackup({ enabled: true, accountId: response.account.id });
+      setDriveAccess({ accountId: account.id, status: "verified" });
+      if (mode === "backup") setBackup({ enabled: true, accountId: account.id });
       setDriveConnectError("");
+      if (mode === "library") await loadLessons();
     } catch (cause) {
+      if (wasOperationCancelled(cause, "google")) return;
       const message = cause instanceof Error ? cause.message : t("connectDriveError");
-      setError(message);
+      if (mode === "library") throw cause;
       setDriveConnectError(message);
     } finally {
       setStorageBusy(false);
@@ -578,6 +1043,7 @@ export default function App() {
   async function disconnectDrive(accountId: string): Promise<void> {
     setStorageBusy(true);
     setError("");
+    setDriveConnectError("");
     try {
       const response = await nativeOnce({
         id: crypto.randomUUID(),
@@ -591,7 +1057,7 @@ export default function App() {
         current.accountId === accountId ? { enabled: false, accountId: remaining[0]?.id } : current,
       );
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("connectDriveError"));
+      setDriveConnectError(cause instanceof Error ? cause.message : t("connectDriveError"));
     } finally {
       setStorageBusy(false);
     }
@@ -621,7 +1087,6 @@ export default function App() {
       // A valid OAuth session can still lack Drive API access. Never force
       // another login for quota, disabled API, or file permission errors.
       const message = cause instanceof Error ? cause.message : t("connectDriveError");
-      setError(message);
       setDriveConnectError(message);
     } finally {
       setStorageBusy(false);
@@ -682,15 +1147,32 @@ export default function App() {
   }
 
   function cancelDuplicate(): void {
-    generationSession.dismissDuplicate();
+    createFlow.dismissDuplicate();
+  }
+
+  function rememberCustomModel(provider: string, modelId: string): void {
+    setCustomModels(previous => rememberCustomModelId(previous, provider, modelId));
   }
 
   function updateAgent(next: AgentSettings): void {
-    next = { provider: next.provider, modelId: next.modelId, thinkingLevel: next.thinkingLevel };
+    next = {
+      provider: next.provider,
+      modelId: next.modelId,
+      thinkingLevel: next.thinkingLevel,
+      customModel: next.customModel || undefined,
+    };
     setAgent(next);
+    if (next.customModel && next.modelId) {
+      rememberCustomModel(next.provider, next.modelId);
+    }
+    createFlow.edit({ requestAgent: null });
     setProviderSettings(previous => ({
       ...previous,
-      [next.provider]: { modelId: next.modelId, thinkingLevel: next.thinkingLevel },
+      [next.provider]: {
+        modelId: next.modelId,
+        thinkingLevel: next.thinkingLevel,
+        customModel: next.customModel,
+      },
     }));
     setAgentModelPreferences(previous => ({
       ...previous,
@@ -698,13 +1180,20 @@ export default function App() {
     }));
   }
 
-  function selectAgent(provider: string): void {
+  function selectAgent(provider: string, modelId?: string): void {
     if (!isPiProviderId(provider)) return;
     const previous = providerSettings[provider];
+    const selectedId =
+      modelId ?? savedAgentModel(provider, agentModelPreferences, previous?.modelId ?? "");
+    if (modelId !== undefined) setModelRefreshVersion(current => current + 1);
     updateAgent({
       provider,
-      thinkingLevel: previous?.thinkingLevel,
-      modelId: savedAgentModel(provider, agentModelPreferences, previous?.modelId ?? ""),
+      thinkingLevel: modelId !== undefined ? undefined : previous?.thinkingLevel,
+      modelId: selectedId,
+      customModel:
+        (modelId === undefined &&
+          (previous?.customModel || customModels[provider]?.includes(selectedId))) ||
+        undefined,
     });
   }
 
@@ -713,6 +1202,7 @@ export default function App() {
     hostCheckInFlight.current = true;
     if (manual) toast.dismiss("host-connection-check");
     setHostStatus("");
+    setHostCheckSuccess(false);
     setHostBusy(true);
     // Keep manual checks visible for at least 500 ms while the Host request runs immediately.
     const minimumAnimation = manual
@@ -740,7 +1230,7 @@ export default function App() {
           } else if (message.agentMode !== "pi-sdk") {
             toast.warning(hostUi.unsupportedMode, options);
           } else {
-            toast.success(hostUi.checkSucceeded, options);
+            setHostCheckSuccess(true);
           }
         }
         setAgentCatalog(providers);
@@ -779,11 +1269,13 @@ export default function App() {
       setModelBusy(false);
       setModelOptions([]);
       setModelNotice("");
+      setModelWarning("");
       return;
     }
     if (!installed[agent.provider]) {
       setModelOptions([]);
       setModelNotice(piCopy[uiLocale].empty);
+      setModelWarning("");
       return;
     }
     let ignore = false;
@@ -793,6 +1285,7 @@ export default function App() {
     if (modelCatalogProviderRef.current !== agent.provider) setModelOptions([]);
     modelCatalogProviderRef.current = agent.provider;
     setModelNotice("");
+    setModelWarning("");
     void nativeOnce({
       id: crypto.randomUUID(),
       type: "agentModels",
@@ -803,6 +1296,7 @@ export default function App() {
         if (response.type !== "agentModels") throw new Error("Unexpected model catalog response.");
         setModelOptions(response.models);
         setModelNotice(response.notice ?? "");
+        setModelWarning(response.warning ?? "");
       })
       .catch(cause => {
         if (!ignore) {
@@ -829,13 +1323,19 @@ export default function App() {
     const parsed = LearningDocumentSchema.safeParse(raw);
     if (!parsed.success) throw new Error("Host returned an invalid learning document.");
     setProgress(t("statusSaved"));
-    setPage(current => (current === "create" ? "lessons" : current));
+    toast.success(t("analysisCompleteTitle"), {
+      action: { label: t("openLesson"), onClick: () => openSavedDocument(parsed.data.id) },
+    });
     void loadLessons();
   }
 
   function showDocument(raw: unknown): void {
     const parsed = LearningDocumentSchema.safeParse(raw);
     if (!parsed.success) throw new Error("Host returned an invalid learning document.");
+    previewSession.close();
+    previewRef.current = null;
+    setPreviewInfo(null);
+    setFavoriteReader(null);
     setDocument(parsed.data);
     setPage("lesson");
     setProgress(t("statusSaved"));
@@ -904,6 +1404,26 @@ export default function App() {
   }
 
   function updateJob(summary: JobSummary): void {
+    previewSession.update(summary);
+    if (
+      summary.id === lastJobIdRef.current &&
+      summary.status === "running" &&
+      summary.readySceneIds?.length &&
+      !notifiedPreviewJobs.current.has(summary.id)
+    ) {
+      notifiedPreviewJobs.current.add(summary.id);
+      const copy = generationPreviewCopy[localeRef.current];
+      toast.info(
+        copy.ready(
+          summary.readySceneIds.length,
+          summary.selectedSceneCount ?? summary.readySceneIds.length,
+        ),
+        {
+          id: `preview:${summary.id}`,
+          action: { label: copy.open, onClick: () => previewSession.open(summary.id) },
+        },
+      );
+    }
     setJobs(previous =>
       [summary, ...previous.filter(job => job.id !== summary.id)].sort((a, b) =>
         b.updatedAt.localeCompare(a.updatedAt),
@@ -916,64 +1436,87 @@ export default function App() {
   }
 
   function runGeneration(input: { type: "resume"; jobId: string }): void {
-    if (generating) return;
     setError("");
-    setPage("create");
     setProgress(t("statusResuming"));
-    generationSession.resume(input.jobId);
+    generationSession.resume(
+      input.jobId,
+      jobs.find(job => job.id === input.jobId)?.kind ?? "standard",
+    );
   }
 
   function startGeneration(): void {
-    if (checking || generating) return;
-    if (!hostReady) {
-      setError(installed === null ? piCopy[uiLocale].unavailable : hostUi.unsupportedMode);
-      setSettingsSection("advanced");
-      setPage("settings");
-      return;
-    }
-    if (
-      !isPiProviderId(generationAgent.provider) ||
-      installed?.[generationAgent.provider] !== true
-    ) {
-      setError(piCopy[uiLocale].empty);
-      setSettingsSection("ai");
-      setPage("settings");
-      return;
-    }
-    if (subtitleBusy || !captionsReady) {
-      setError(
-        subtitleMessage(subtitleUi.languageNotReady, {
-          language: learningLanguageName(profile.targetLanguage, uiLocale),
-        }),
-      );
-      return;
-    }
-    if (backup.enabled && !driveAccessVerified) {
-      setError(t("driveAccessNotVerified"));
-      return;
-    }
-    setError("");
-    cancelDuplicate();
-    setBackupStatus("");
-    try {
-      const payload = buildGenerationRequest({
-        source: {
-          platform,
-          title: title.trim(),
-          ...(sourceUrl.trim() ? { url: sourceUrl.trim() } : {}),
-        },
-        profile,
-        agent: generationAgent,
-        destination,
-        backup,
-        cues,
-      });
+    const result = createFlow.submit({
+      checking,
+      submitting,
+      hostReady,
+      installed,
+      driveAccessVerified,
+    });
+    if (result.status === "busy") return;
+    if (result.status === "started") {
+      setError("");
+      setBackupStatus("");
       setProgress(t("checkingExisting"));
-      generationSession.start(payload);
-    } catch (cause) {
-      setChecking(false);
-      setError(cause instanceof Error ? cause.message : t("errorGenerationSettings"));
+      return;
     }
+    if (result.status === "error") {
+      setChecking(false);
+      setError(result.message || t("errorGenerationSettings"));
+      return;
+    }
+    switch (result.reason) {
+      case "range":
+        setError(analysisRangeCopy(uiLocale).invalid);
+        break;
+      case "host":
+        setError(installed === null ? piCopy[uiLocale].unavailable : hostUi.unsupportedMode);
+        setSettingsSection("advanced");
+        setPage("settings");
+        break;
+      case "provider":
+        setError(piCopy[uiLocale].empty);
+        setSettingsSection("ai");
+        setPage("settings");
+        break;
+      case "subtitles":
+        setError(
+          subtitleMessage(subtitleUi.languageNotReady, {
+            language: learningLanguageName(profile.targetLanguage, uiLocale),
+          }),
+        );
+        break;
+      case "backup":
+        setError(t("driveAccessNotVerified"));
+        break;
+      case "draft":
+        break;
+    }
+  }
+
+  function viewDownloadedVoice(task: SpeechDownloadTask): void {
+    const tab = task.progress.status === "completed" ? "installed" : "downloadable";
+    setSpeechSettingsLanguage(task.voice.language);
+    setSpeechTargetVoice({ id: task.voice.id, tab });
+    setSettingsSection("speech-resources");
+    setPage("settings");
+    window.requestAnimationFrame(() =>
+      speechManagerHeading.current?.focus({ preventScroll: true }),
+    );
+  }
+
+  function openActivity(): void {
+    const currentPage = pageRef.current;
+    if (currentPage === "activity") return;
+    if (
+      currentPage === "create" ||
+      currentPage === "lessons" ||
+      currentPage === "lesson" ||
+      currentPage === "custom"
+    )
+      setReturnPage(currentPage);
+    setExecutionDetails(null);
+    setPage("activity");
+    void loadJobs();
   }
 
   function confirmRegeneration(): void {
@@ -984,11 +1527,23 @@ export default function App() {
     const version = ++catalogLoadIdRef.current;
     setLessonsBusy(true);
     setCatalogError("");
+    setCatalogErrorAccountId(undefined);
     try {
-      const response = await nativeOnce({ id: crypto.randomUUID(), type: "listLessons" });
-      if (response.type !== "lessons") throw new Error("Unexpected lesson catalog response");
+      // Show each local collection as soon as it arrives, even if its sibling stalls.
+      const local = await Promise.allSettled([
+        nativeOnce({ id: crypto.randomUUID(), type: "listLessons" }).then(response => {
+          if (response.type !== "lessons") throw new Error("Unexpected lesson catalog response");
+          if (version === catalogLoadIdRef.current) setLocalLessons(response.lessons);
+        }),
+        nativeOnce({ id: crypto.randomUUID(), type: "listCustomDocuments" }).then(response => {
+          if (response.type !== "customDocuments")
+            throw new Error("Unexpected custom catalog response");
+          if (version === catalogLoadIdRef.current) setLocalCustom(response.documents);
+        }),
+      ]);
       if (version !== catalogLoadIdRef.current) return;
-      setLocalLessons(response.lessons);
+      const failed = local.find(result => result.status === "rejected");
+      if (failed?.status === "rejected") throw failed.reason;
       const accountId = backup.accountId ?? driveAccounts[0]?.id;
       if (accountId) {
         try {
@@ -999,17 +1554,30 @@ export default function App() {
           });
           if (cloud.type !== "driveLessons") throw new Error("Unexpected Drive catalog response");
           if (version === catalogLoadIdRef.current) setCloudLessons(cloud.lessons);
+          const customCloud = await nativeOnce({
+            id: crypto.randomUUID(),
+            type: "listCustomDriveDocuments",
+            accountId,
+          });
+          if (customCloud.type === "customDriveDocuments" && version === catalogLoadIdRef.current)
+            setCloudCustom(customCloud.documents);
         } catch (cause) {
           if (version === catalogLoadIdRef.current) {
             // Keep previously loaded cloud rows visible while the API is
             // temporarily unavailable; the local lesson catalog remains usable.
             setCatalogError(cause instanceof Error ? cause.message : t("lessonCatalogError"));
+            setCatalogErrorAccountId(accountId);
           }
         }
-      } else setCloudLessons([]);
+      } else {
+        setCloudLessons([]);
+        setCloudCustom([]);
+      }
     } catch (cause) {
-      if (version === catalogLoadIdRef.current)
+      if (version === catalogLoadIdRef.current) {
         setCatalogError(cause instanceof Error ? cause.message : t("lessonCatalogError"));
+        setCatalogErrorAccountId(undefined);
+      }
     } finally {
       if (version === catalogLoadIdRef.current) setLessonsBusy(false);
     }
@@ -1018,6 +1586,7 @@ export default function App() {
   async function restoreLesson(lesson: DriveLessonSummary): Promise<void> {
     setRestoreBusy(lesson.documentId);
     setCatalogError("");
+    setCatalogErrorAccountId(undefined);
     try {
       const response = await nativeOnce({
         id: crypto.randomUUID(),
@@ -1030,8 +1599,32 @@ export default function App() {
       openSavedDocument(response.documentId);
     } catch (cause) {
       setCatalogError(cause instanceof Error ? cause.message : t("lessonRestoreError"));
+      setCatalogErrorAccountId(lesson.accountId);
     } finally {
       setRestoreBusy(null);
+    }
+  }
+
+  async function deleteLocalDocument(documentId: string, kind: "standard" | "custom") {
+    setStorageBusy(true);
+    try {
+      await nativeOnce({
+        id: crypto.randomUUID(),
+        type: kind === "custom" ? "deleteCustomDocument" : "deleteLocalLesson",
+        documentId,
+      });
+      // Invalidate catalog reads that started before deletion; retain the cloud row for restore.
+      catalogLoadIdRef.current++;
+      setLessonsBusy(false);
+      if (kind === "custom") {
+        setLocalCustom(items => items.filter(item => item.documentId !== documentId));
+        setCustomDocument(current => (current?.id === documentId ? null : current));
+      } else {
+        setLocalLessons(items => items.filter(item => item.documentId !== documentId));
+        setDocument(current => (current?.id === documentId ? null : current));
+      }
+    } finally {
+      setStorageBusy(false);
     }
   }
 
@@ -1041,8 +1634,11 @@ export default function App() {
       await connectDrive();
       return;
     }
+    const ui = backupSettingsCopy(uiLocale);
+    const options = { id: "drive-backup", duration: 4000 };
     setStorageBusy(true);
-    setError("");
+    setBackupPhase("checking");
+    setBackupFeedback({ accountId, action: "backup", success: false });
     try {
       const response = await nativeOnce({
         id: crypto.randomUUID(),
@@ -1050,41 +1646,107 @@ export default function App() {
         accountId,
       });
       if (response.type !== "backupsScheduled") throw new Error("Unexpected backup response");
-      setBackupStatus(t("existingBackupsScheduled", { count: response.count }));
-      generationSession.resumeBackups();
+      if (!response.count) {
+        toast.info(ui.empty, options);
+        return;
+      }
+      setBackupPhase("uploading");
+      const scheduled = await nativeOnce({ id: crypto.randomUUID(), type: "listJobs" });
+      if (scheduled.type !== "jobs") throw new Error("Unexpected task history response");
+      setJobs(scheduled.jobs);
+      const expectedIds = scheduled.jobs
+        .filter(job => job.backup?.accountId === accountId)
+        .map(job => job.id);
+      await nativeOnce({ id: crypto.randomUUID(), type: "resumeBackups" });
+      const result = await nativeOnce({ id: crypto.randomUUID(), type: "listJobs" });
+      if (result.type !== "jobs") throw new Error("Unexpected task history response");
+      setJobs(result.jobs);
+      const outcome =
+        expectedIds.length >= response.count
+          ? backupFeedbackResult(result.jobs, accountId, expectedIds)
+          : { status: "attention" as const, failed: 0 };
+      if (outcome.status === "failed")
+        toast.error(ui.failed.replace("{count}", String(outcome.failed)), options);
+      else if (outcome.status === "attention") toast.warning(ui.needsAttention, options);
+      else setBackupFeedback({ accountId, action: "backup", success: true });
+      setBackupStatus(t("backupSaved"));
+    } catch {
+      toast.error(ui.unavailable, options);
       void loadJobs();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("publicationError"));
     } finally {
+      setBackupPhase(null);
       setStorageBusy(false);
     }
   }
 
-  function loadJobs(): void {
-    if (loadingJobs) return;
-    setLoadingJobs(true);
-    void nativeOnce({ id: crypto.randomUUID(), type: "listJobs" })
-      .then(message => {
-        if (message.type !== "jobs") throw new Error("Unexpected job history response");
-        setJobs(message.jobs);
-        const current = message.jobs.find(job => job.id === lastJobIdRef.current);
-        if (current) updateJob(current);
-      })
-      .catch(error => setError(String(error)))
-      .finally(() => setLoadingJobs(false));
+  async function retryFailedBackups(): Promise<void> {
+    const ui = backupSettingsCopy(uiLocale);
+    const accountId = backup.accountId ?? driveAccounts[0]?.id;
+    if (!accountId) return;
+    const failed = backupFailed.filter(job => job.backup?.accountId === accountId);
+    if (!failed.length) return;
+    let failures = 0;
+    setStorageBusy(true);
+    setBackupPhase("uploading");
+    setBackupFeedback({ accountId, action: "retry", success: false });
+    try {
+      for (const job of failed) {
+        try {
+          await nativeOnce({ id: crypto.randomUUID(), type: "retryBackup", jobId: job.id });
+        } catch {
+          failures++;
+        }
+      }
+      const result = await nativeOnce({ id: crypto.randomUUID(), type: "listJobs" });
+      if (result.type !== "jobs") throw new Error("Unexpected task history response");
+      setJobs(result.jobs);
+      const outcome = backupFeedbackResult(
+        result.jobs,
+        accountId,
+        failed.map(job => job.id),
+      );
+      if (failures)
+        toast.error(ui.failed.replace("{count}", String(failures)), { id: "drive-backup" });
+      else if (outcome.status === "failed")
+        toast.error(ui.failed.replace("{count}", String(outcome.failed)), { id: "drive-backup" });
+      else if (outcome.status === "attention")
+        toast.warning(ui.needsAttention, { id: "drive-backup" });
+      else setBackupFeedback({ accountId, action: "retry", success: true });
+      setBackupStatus(t("backupSaved"));
+    } catch {
+      toast.error(ui.unavailable, { id: "drive-backup" });
+      void loadJobs();
+    } finally {
+      setBackupPhase(null);
+      setStorageBusy(false);
+    }
   }
+
+  const {
+    loading: loadingJobs,
+    refresh: loadJobs,
+    onConnectionStatus: onJobsConnectionStatus,
+  } = useJobHistoryRefresh(
+    async () => {
+      const message = await nativeOnce({ id: crypto.randomUUID(), type: "listJobs" });
+      if (message.type !== "jobs") throw new Error("Unexpected job history response");
+      setJobs(message.jobs);
+      const activePreview = message.jobs.find(job => job.id === previewRef.current?.jobId);
+      if (activePreview) previewSession.update(activePreview);
+      const current = message.jobs.find(job => job.id === lastJobIdRef.current);
+      if (current) updateJob(current);
+    },
+    error => setError(String(error)),
+  );
 
   function fetchSavedDocument(
     documentId: string,
     handle: (document: LearningDocument) => void,
   ): void {
-    if (generating) return;
     setError("");
-    setGenerating(true);
     void getDocument(documentId)
       .then(handle)
-      .catch(error => setError(String(error)))
-      .finally(() => setGenerating(false));
+      .catch(error => setError(String(error)));
   }
 
   useEffect(() => {
@@ -1101,76 +1763,288 @@ export default function App() {
     }
   }, [hydrated, hostReady]);
 
+  useEffect(() => {
+    if (!hydrated || !hostReady) return;
+    let live = true;
+    const navigate = async (value: unknown) => {
+      if (!live || !value || typeof value !== "object") return;
+      const route = value as { id?: string; windowId?: number };
+      if (typeof route.id !== "string" || typeof route.windowId !== "number") return;
+      const window = await chrome.windows.getCurrent();
+      if (!live || window.id !== route.windowId) return;
+      const path = notificationDestination(route.id);
+      if (!path) return;
+      if (route.id.startsWith("lesson-complete:"))
+        openSavedDocument(route.id.slice("lesson-complete:".length));
+      else {
+        setReturnPage("create");
+        setPage("activity");
+        void loadJobs();
+      }
+      await chrome.storage.local.remove(NOTIFICATION_ROUTE_KEY);
+    };
+    void chrome.storage.local
+      .get(NOTIFICATION_ROUTE_KEY)
+      .then(saved => navigate(saved[NOTIFICATION_ROUTE_KEY]))
+      .catch(() => {});
+    const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+      if (area === "local" && changes[NOTIFICATION_ROUTE_KEY])
+        void navigate(changes[NOTIFICATION_ROUTE_KEY].newValue).catch(() => {});
+    };
+    chrome.storage.onChanged.addListener(changed);
+    return () => {
+      live = false;
+      chrome.storage.onChanged.removeListener(changed);
+    };
+  }, [hydrated, hostReady]);
   function openSavedDocument(documentId: string): void {
+    const kind = jobs.find(job => job.documentId === documentId || job.id === documentId)?.kind;
+    if (kind === "custom" || localCustom.some(doc => doc.documentId === documentId)) {
+      void openCustomDocument(documentId);
+      return;
+    }
+    // A notification can arrive before the catalog; resolve the document kind from storage.
+    if (!localLessons.some(doc => doc.documentId === documentId)) {
+      void getDocument(documentId)
+        .then(showDocument)
+        .catch(() => openCustomDocument(documentId));
+      return;
+    }
     fetchSavedDocument(documentId, showDocument);
   }
 
-  useEffect(() => {
-    generationSession.invalidatePreflight();
-  }, [raw, title, sourceUrl, profile, generationAgent, destination, backup]);
-
-  function cancelGeneration(): void {
-    generationSession.cancel();
-    setProgress(t("statusCancelling"));
+  async function openCustomDocument(documentId: string) {
+    setCustomFavoriteReader(null);
+    setStorageBusy(true);
+    try {
+      setCustomDocument(await getCustomResource("document", documentId));
+      setPage("custom");
+    } catch (error) {
+      setError(String(error));
+    } finally {
+      setStorageBusy(false);
+    }
   }
-
+  async function restoreCustom(lesson: CustomDriveSummary) {
+    setRestoreBusy(lesson.documentId);
+    setCatalogError("");
+    setCatalogErrorAccountId(undefined);
+    try {
+      await nativeOnce({
+        id: crypto.randomUUID(),
+        type: "restoreCustomDriveDocument",
+        accountId: lesson.accountId,
+        documentId: lesson.documentId,
+      });
+      await loadLessons();
+      await openCustomDocument(lesson.documentId);
+    } catch (error) {
+      setCatalogError(error instanceof Error ? error.message : t("lessonRestoreError"));
+      setCatalogErrorAccountId(lesson.accountId);
+    } finally {
+      setRestoreBusy(null);
+    }
+  }
+  async function customMutation(
+    type: "renameCustomDocument" | "deleteCustomDocument",
+    title?: string,
+  ) {
+    if (!customDocument) return;
+    setStorageBusy(true);
+    try {
+      await nativeOnce(
+        type === "renameCustomDocument"
+          ? { id: crypto.randomUUID(), type, documentId: customDocument.id, title: title! }
+          : { id: crypto.randomUUID(), type, documentId: customDocument.id },
+      );
+      if (type === "renameCustomDocument")
+        setCustomDocument(await getCustomResource("document", customDocument.id));
+      else {
+        setCustomDocument(null);
+        setPage("lessons");
+      }
+      await loadLessons();
+    } catch (error) {
+      setError(String(error));
+      throw error;
+    } finally {
+      setStorageBusy(false);
+    }
+  }
+  const executionFocus = useRef<HTMLElement | null>(null);
+  const executionHeading = useRef<HTMLHeadingElement | null>(null);
+  async function showExecution(job: JobSummary) {
+    executionFocus.current =
+      window.document.activeElement instanceof HTMLElement ? window.document.activeElement : null;
+    try {
+      const response = await nativeOnce({
+        id: crypto.randomUUID(),
+        type: "getJobExecution",
+        jobId: job.id,
+      });
+      if (response.type !== "jobExecution") return;
+      let markdown: string | undefined;
+      if (job.kind === "custom" && job.phase === "saving" && job.status !== "completed") {
+        const saved = await getCustomResource("job", job.id);
+        markdown = saved.nodes.at(-1)?.output;
+      }
+      setExecutionDetails({ title: job.sourceTitle, execution: response.execution, markdown });
+      window.requestAnimationFrame(() => executionHeading.current?.focus());
+    } catch (error) {
+      setError(String(error));
+    }
+  }
   const fetchCurrentVideoMetadata = () => subtitleDraft.fetchMetadata();
-  const fetchCurrentSubtitles = () => subtitleDraft.fetchSubtitles();
-  const reloadVideoReader = () => subtitleDraft.reloadReader();
+  // Offer a jump to the entered video whenever the selected browser tab is something else.
+  const trimmedSourceUrl = sourceUrl.trim();
+  const sourceVideoAdapter = getVideoAdapter(trimmedSourceUrl);
+  const sourceVideoId =
+    sourceVideoAdapter.id === "import" ? null : sourceVideoAdapter.getVideoId(trimmedSourceUrl);
+  const activeIsSourceVideo =
+    !!activeVideo &&
+    getVideoAdapter(activeVideo.url).id === sourceVideoAdapter.id &&
+    sourceVideoAdapter.getVideoId(activeVideo.url) === sourceVideoId;
+  const canGoToSourceVideo = !!sourceVideoId && !activeIsSourceVideo;
+  async function goToSourceVideo(): Promise<void> {
+    if (!canGoToSourceVideo) return;
+    try {
+      await openOrFocusVideoTab(sourceVideoAdapter, trimmedSourceUrl);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+  const [subtitleFetchSuccess, setSubtitleFetchSuccess] = useState<{
+    sourceKey: string | null;
+    language: string;
+  } | null>(null);
+  const subtitleFetchVersion = useRef(0);
+  useEffect(() => {
+    setSubtitleFetchSuccess(current =>
+      current?.sourceKey === videoSourceKey(sourceUrl) &&
+      current.language === profile.targetLanguage
+        ? current
+        : null,
+    );
+  }, [sourceUrl, profile.targetLanguage]);
+  const fetchCurrentSubtitles = async () => {
+    const version = ++subtitleFetchVersion.current;
+    const language = profile.targetLanguage;
+    setSubtitleFetchSuccess(null);
+    await subtitleDraft.fetchSubtitles();
+    const state = subtitleDraft.snapshot;
+    if (
+      version === subtitleFetchVersion.current &&
+      !state.subtitleBusy &&
+      state.subtitleTone === "success" &&
+      state.cues.length > 0 &&
+      !state.pendingCaption &&
+      state.captionSource?.language === language
+    )
+      setSubtitleFetchSuccess({ sourceKey: state.captionSource.sourceKey, language });
+  };
+  const reloadVideoReader = () => {
+    if (videoRecovery.unavailable) {
+      subtitleDraft.clearRecovery();
+      void videoRecovery.reload();
+    } else void subtitleDraft.reloadReader();
+  };
   const usePastedSubtitles = (text: string) => subtitleDraft.importText(text);
   const onFile = (file: File | undefined) => subtitleDraft.importFile(file);
   function chooseLearningLanguage(next: string) {
     const language = LEARNING_LANGUAGES.find(value => value === next);
-    if (!language || checking || generating) return;
+    if (!language || checking) return;
     subtitleDraft.setLanguage(language);
     setProfile(current => ({
       ...current,
       targetLanguage: language,
-      level: defaultLevelForTargetLanguage(language),
+      level:
+        current.level === UNRESTRICTED_LEVEL
+          ? current.level
+          : defaultLevelForTargetLanguage(language),
     }));
   }
 
   const levelOptions = levelsForTargetLanguage(profile.targetLanguage);
 
-  const activeJob = jobs.find(job => job.id === lastJobIdRef.current);
+  const runningCount = jobs.filter(job => job.status === "running").length;
+  const queuedCount = jobs.filter(job => job.status === "queued").length;
+  const downloadActiveCount = downloadSnapshot.tasks.filter(isSpeechDownloadActive).length;
+  const readerExpanded =
+    (basePage === "lesson" && (!!document || !!favoriteReader)) ||
+    (basePage === "custom" && (!!customDocument || !!customFavoriteReader));
+  const libraryMotionRef = useRef<HTMLElement>(null);
+  const sheetMotionRef = useRef<HTMLDivElement>(null);
+  useContentMotion(libraryMotionRef, "library", { active: basePage === "lessons", duration: 240 });
+  const sheetDepth =
+    sheetPage.current === "activity"
+      ? executionDetails
+        ? 1
+        : 0
+      : settingsSection === "speech-resources"
+        ? 2
+        : settingsSection
+          ? 1
+          : 0;
+  useContentMotion(
+    sheetMotionRef,
+    `${sheetPage.current}:${settingsSection ?? "home"}:${!!executionDetails}`,
+    {
+      active: overlay,
+      depth: sheetDepth,
+      duration: 280,
+      directional: true,
+      activate: false,
+    },
+  );
   useEffect(() => {
     if (page === "lessons") void loadLessons();
   }, [page, backup.accountId, driveAccounts.length]);
 
+  const backToLibrary = () => {
+    setPage("lessons");
+    window.requestAnimationFrame(() =>
+      restoreFocusWithoutTooltip(window.document.getElementById("page-nav-lessons")),
+    );
+  };
+
   return (
     <div
       className={
-        (page === "lesson" ? "h-dvh flex flex-col overflow-hidden pb-0 " : "pb-9 ") +
-        "mx-auto min-w-0 max-w-[780px] px-3 text-[13px] leading-[1.5] antialiased font-[Outfit,'Noto_Sans_TC',-apple-system,BlinkMacSystemFont,'Segoe_UI',sans-serif] [color-scheme:light] dark:[color-scheme:dark] [font-synthesis:none]"
+        "relative h-full flex flex-col overflow-hidden " +
+        (readerExpanded ? "px-0 " : "px-4 ") +
+        "mx-auto w-full min-w-0 text-ui-body font-sans [color-scheme:light] dark:[color-scheme:dark]"
       }
     >
-      <header className="flex items-center justify-between gap-2 py-2.5 [&>div]:flex [&>div]:min-w-0 [&>div]:items-center [&>div]:gap-2 [&_strong]:min-w-0 [&_strong]:text-xs [&_strong]:leading-[1.25] [&_strong]:wrap-anywhere">
-        <div>
-          <img
-            className="block size-7 shrink-0 rounded-[var(--radius)] object-contain"
-            src={chrome.runtime.getURL("icons/icon48.png")}
-            alt=""
+      {!readerExpanded && (
+        <header
+          data-ui="app-header"
+          className="shrink-0 flex items-center justify-between gap-2 py-2.5 [&>div]:flex [&>div]:min-w-0 [&>div]:items-center [&>div]:gap-2 [&_strong]:min-w-0 [&_strong]:text-xs [&_strong]:font-semibold [&_strong]:leading-[1.25] [&_strong]:wrap-anywhere"
+        >
+          <div>
+            <img
+              className="block size-7 shrink-0 rounded-[var(--radius)] object-contain"
+              src={chrome.runtime.getURL("icons/icon48.png")}
+              alt=""
+            />
+            <strong>Contextual Language Learning</strong>
+          </div>
+          <HeaderActions
+            locale={uiLocale}
+            page={page}
+            runningCount={runningCount}
+            queuedCount={queuedCount}
+            downloadActiveCount={downloadActiveCount}
+            onActivity={openActivity}
+            onSettings={() => {
+              if (page === "create" || page === "lessons" || page === "lesson" || page === "custom")
+                setReturnPage(page);
+              setSettingsSection(null);
+              setPage("settings");
+            }}
           />
-          <strong>Contextual Language Learning</strong>
-        </div>
-        <HeaderActions
-          locale={uiLocale}
-          page={page}
-          attentionCount={jobs.filter(job => ["waiting", "failed"].includes(job.status)).length}
-          onActivity={() => {
-            if (page === "activity") return;
-            if (page === "create" || page === "lessons" || page === "lesson") setReturnPage(page);
-            setPage("activity");
-            loadJobs();
-          }}
-          onSettings={() => {
-            if (page === "create" || page === "lessons" || page === "lesson") setReturnPage(page);
-            setSettingsSection(null);
-            setPage("settings");
-          }}
-        />
-      </header>
-      <SidePanelNavigation page={page} onNavigate={setPage} t={t} />
+        </header>
+      )}
+      {!readerExpanded && <SidePanelNavigation page={basePage} onNavigate={setPage} t={t} />}
 
       <NoticeViewport
         locale={uiLocale}
@@ -1186,1236 +2060,1523 @@ export default function App() {
         }}
       />
 
-      {page === "create" && (
-        <main id="page-panel-create" aria-labelledby="page-nav-create" className="space-y-4 py-3">
-          {generating ? (
-            <GenerationStatus
-              locale={uiLocale}
-              job={activeJob}
-              title={title}
-              progress={progress}
-              notificationsEnabled={analysisNotificationsEnabled}
-              onLibrary={() => setPage("lessons")}
-              onCancel={cancelGeneration}
-            />
-          ) : (
-            <>
-              <PageSection framed>
-                <h2>{flow.video}</h2>
-                <div className="min-w-0 border-b border-border pb-4">
-                  <strong className="block text-sm wrap-anywhere">
-                    {title || activeVideo?.title || flow.videoEmpty}
-                  </strong>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    {!activeVideo
-                      ? flow.videoEntryHint
-                      : getVideoAdapter(sourceUrl || activeVideo.url).id === "import"
-                        ? t("providerImport")
-                        : getVideoAdapter(sourceUrl || activeVideo.url).label}
-                  </p>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={metadataBusy || subtitleBusy || checking}
-                      onClick={() => void fetchCurrentVideoMetadata()}
-                    >
-                      {metadataBusy ? metadataUi.busy : flow.useVideo}
-                    </Button>
-                    {activeVideo && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-expanded={editingVideo}
-                        onClick={() => setEditingVideo(value => !value)}
-                      >
-                        {editingVideo ? flow.done : flow.editVideoDetails}
-                      </Button>
-                    )}
-                  </div>
-                  {metadataStatus && (
-                    <p className="my-2 text-xs text-muted-foreground" role="status">
-                      {metadataStatus}
-                    </p>
-                  )}
-                  {(editingVideo || !activeVideo) && (
-                    <>
-                      <label className="my-3 grid gap-[6px] text-xs font-semibold">
-                        {t("videoTitle")}{" "}
-                        <Input
-                          value={title}
-                          onChange={event => subtitleDraft.setTitle(event.target.value)}
-                          placeholder={t("titlePlaceholder")}
-                        />
-                      </label>
-                      <label className="my-3 grid gap-[6px] text-xs font-semibold">
-                        {t("videoUrl")}{" "}
-                        <Input
-                          type="url"
-                          value={sourceUrl}
-                          onChange={event => subtitleDraft.setSource(event.target.value)}
-                          placeholder="https://www.youtube.com/watch?v=…"
-                        />
-                      </label>
-                    </>
-                  )}
-                </div>
-                <section
-                  aria-label={subtitleLayout.heading}
-                  data-ui="subtitleState"
-                  data-state={subtitleState}
-                  className="my-3 grid min-w-0 gap-2"
-                >
-                  <h3 className="text-sm font-semibold">{subtitleLayout.heading}</h3>
-                  <div
-                    role={subtitleState === "error" ? "alert" : "status"}
-                    className="grid gap-1 text-sm wrap-anywhere"
+      <CancellationNotice
+        cancellations={cancellations}
+        locale={uiLocale}
+        jobs={jobs}
+        onRetry={(jobId, kind) => generationSession.cancelJob(jobId, kind)}
+      />
+      {connection && ["reconnecting", "failed", "incompatible"].includes(connection.status) && (
+        <div
+          className="flex shrink-0 items-center justify-between gap-2 py-2 text-ui-body"
+          role="status"
+        >
+          <span>
+            {connection.status === "reconnecting"
+              ? `${customUi.reconnecting} · ${connection.attempt}/3`
+              : connection.status === "incompatible"
+                ? hostUi.updateNeeded
+                : customUi.connectionFailed}
+          </span>
+          {connection.status !== "reconnecting" && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={hostBusy}
+              onClick={() => void checkHost(true)}
+            >
+              {customUi.retry}
+            </Button>
+          )}
+        </div>
+      )}
+      <div
+        data-ui="page-content"
+        className={
+          readerExpanded
+            ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+            : basePage === "lesson" || basePage === "create"
+              ? "flex min-h-0 flex-1 flex-col overflow-hidden pt-4"
+              : "min-h-0 flex-1 overflow-y-auto overscroll-contain pt-4 pb-9"
+        }
+      >
+        <CreateFrame
+          create={createFlow}
+          locale={uiLocale}
+          active={basePage === "create"}
+          checking={checking}
+          submitting={submitting}
+          activeJobCount={runningCount + queuedCount}
+          onSubmit={startGeneration}
+          canSubmit={createFlow.canSubmit({
+            checking,
+            submitting,
+            hostReady,
+            installed,
+            driveAccessVerified,
+            modelReady: generationServiceReady,
+          })}
+          preview={
+            subtitlePreview && (
+              <DeferredView
+                locale={uiLocale}
+                onBack={() => createFlow.edit({ subtitlePreview: false })}
+                backLabel={subtitleLayout.close}
+              >
+                <SubtitleEditor
+                  draft={subtitleDraft}
+                  cues={cues}
+                  locale={uiLocale}
+                  duration={videoDurationMs}
+                  connected={videoConnection.connected && !subtitleReaderBlocked}
+                  adapter={analysisAdapter}
+                  sourceUrl={sourceUrl}
+                  onPlaybackError={setError}
+                  onSeek={ms => {
+                    void analysisAdapter
+                      .seek?.(sourceUrl, ms)
+                      .catch(error => setError(String(error)));
+                  }}
+                  onBack={() => createFlow.edit({ subtitlePreview: false })}
+                  saveStatus={subtitleSaveStatus}
+                />
+              </DeferredView>
+            )
+          }
+        >
+          <PageSection framed hidden={createStep !== 0}>
+            <h2>{flow.video}</h2>
+            <div className="min-w-0 border-b border-border pb-4">
+              <strong className="block text-ui-heading font-semibold wrap-anywhere">
+                {title ||
+                  cleanVideoTitle(activeVideo?.title) ||
+                  (activeVideo ? flow.videoTitlePending : flow.videoEmpty)}
+              </strong>
+              <p className="mt-1 text-ui-body text-muted-foreground">
+                {!activeVideo
+                  ? flow.videoEntryHint
+                  : getVideoAdapter(sourceUrl || activeVideo.url).id === "import"
+                    ? t("providerImport")
+                    : getVideoAdapter(sourceUrl || activeVideo.url).label}
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <VideoMetadataButton
+                  label={flow.useVideo}
+                  busyLabel={metadataUi.buttonBusy}
+                  successLabel={metadataUi.buttonSuccess}
+                  busy={metadataBusy}
+                  success={metadataStatus === metadataUi.success}
+                  disabled={metadataBusy || subtitleBusy || checking}
+                  onClick={() => void fetchCurrentVideoMetadata()}
+                />
+                {canGoToSourceVideo && activeVideo && !editingVideo && (
+                  <Button variant="outline" size="sm" onClick={() => void goToSourceVideo()}>
+                    <ExternalLink aria-hidden="true" />
+                    {flow.goToVideo}
+                  </Button>
+                )}
+                {activeVideo && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-expanded={editingVideo}
+                    onClick={() => setEditingVideo(value => !value)}
                   >
-                    <p className="flex items-center gap-2 font-medium">
-                      {subtitleState === "ready" && (
-                        <Check aria-hidden="true" className="size-4 shrink-0" />
+                    {editingVideo ? flow.done : flow.editVideoDetails}
+                  </Button>
+                )}
+              </div>
+              {metadataStatus && metadataStatus !== metadataUi.success && (
+                <p className="my-2 text-xs text-muted-foreground" role="status">
+                  {metadataStatus}
+                </p>
+              )}
+              {(editingVideo || !activeVideo) && (
+                <>
+                  <label className="my-3 grid gap-2 text-ui-label font-semibold">
+                    {t("videoTitle")}{" "}
+                    <Input
+                      value={title}
+                      onChange={event => subtitleDraft.setTitle(event.target.value)}
+                      placeholder={t("titlePlaceholder")}
+                    />
+                  </label>
+                  <div className="my-3 grid gap-2 text-ui-label font-semibold">
+                    <label htmlFor="video-source-url">{t("videoUrl")}</label>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        id="video-source-url"
+                        className="min-w-0 flex-1"
+                        type="url"
+                        value={sourceUrl}
+                        onChange={event => subtitleDraft.setSource(event.target.value)}
+                        placeholder="https://www.youtube.com/watch?v=…"
+                      />
+                      {canGoToSourceVideo && (
+                        <IconTooltip label={flow.goToVideo}>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            className="size-9 shrink-0"
+                            aria-label={flow.goToVideo}
+                            onClick={() => void goToSourceVideo()}
+                          >
+                            <ExternalLink aria-hidden="true" />
+                          </Button>
+                        </IconTooltip>
                       )}
-                      {subtitleState === "loading" && (
-                        <LoaderCircle
-                          aria-hidden="true"
-                          className="size-4 shrink-0 motion-safe:animate-spin"
-                        />
-                      )}
-                      {subtitleState === "error" && (
-                        <AlertCircle
-                          aria-hidden="true"
-                          className="size-4 shrink-0 text-destructive"
-                        />
-                      )}
-                      {subtitleState === "ready"
-                        ? learningLanguageName(profile.targetLanguage, uiLocale) +
-                          " · " +
-                          subtitleMessage(subtitleLayout.count, { count: cues.length })
-                        : subtitleReaderBlocked
-                          ? subtitleLayout.reloadNeeded
-                          : subtitleState === "loading"
-                            ? subtitleUi.busy
-                            : subtitleState === "error"
-                              ? subtitleLayout.failed
-                              : subtitleLayout.empty}
-                    </p>
-                    {!subtitleReaderBlocked &&
-                      (subtitleState === "loading" || subtitleState === "error") && (
-                        <p className="text-xs text-muted-foreground">
-                          {subtitleState === "loading"
-                            ? subtitleMessage(subtitleUi.loadingLanguage, {
-                                language: learningLanguageName(profile.targetLanguage, uiLocale),
-                              })
-                            : subtitleStatus
-                              ? typeof subtitleStatus === "string"
-                                ? subtitleStatus
-                                : subtitleFailureMessage(uiLocale, subtitleStatus)
-                              : subtitleMessage(subtitleUi.languageNotReady, {
-                                  language: learningLanguageName(profile.targetLanguage, uiLocale),
-                                })}
-                        </p>
-                      )}
-                    {subtitleReaderBlocked && subtitleState === "ready" && (
-                      <p className="text-xs text-muted-foreground">{subtitleLayout.reloadNeeded}</p>
-                    )}
-                    {videoRecovery.failed && (
-                      <p className="text-xs text-destructive">{subtitleUi.reloadFailed}</p>
-                    )}
-                    {subtitleState === "ready" && captionSource?.origin === "manual" && (
-                      <p className="text-xs text-muted-foreground">
-                        {subtitleLayout.source}：
-                        {fileName ? fileName.split(".").pop()?.toUpperCase() : subtitleLayout.paste}
-                      </p>
-                    )}
+                    </div>
                   </div>
-                  {subtitleState === "ready" && (
-                    <>
-                      <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          aria-expanded={subtitlePreview}
-                          aria-controls="subtitle-preview"
-                          onClick={() => setSubtitlePreview(value => !value)}
-                        >
-                          {subtitlePreview ? subtitleLayout.close : subtitleLayout.preview}
-                        </Button>
-                        {!subtitleReaderBlocked &&
-                          (subtitlePlatform === "netflix" || subtitlePlatform === "youtube") && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              disabled={
-                                subtitleReaderBlocked ||
-                                subtitleBusy ||
-                                metadataBusy ||
-                                checking ||
-                                generating
-                              }
-                              onClick={() => void fetchCurrentSubtitles()}
-                            >
-                              {subtitleBusy ? subtitleUi.busy : subtitleLayout.refresh}
-                            </Button>
-                          )}
-                      </div>
-                      {subtitlePreview && (
-                        <ol
-                          id="subtitle-preview"
-                          aria-label={subtitleLayout.preview}
-                          tabIndex={0}
-                          className="grid max-h-64 gap-2 overflow-y-auto overscroll-contain rounded-[var(--radius)] border border-border p-3 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        >
-                          {cues.map((cue, index) => (
-                            <li key={index} className="flex min-w-0 items-start gap-3">
-                              <span className="shrink-0 tabular-nums text-muted-foreground">
-                                {cue.startMs === null
-                                  ? "—"
-                                  : String(Math.floor(cue.startMs / 60000)).padStart(2, "0") +
-                                    ":" +
-                                    String(Math.floor(cue.startMs / 1000) % 60).padStart(2, "0")}
-                              </span>
-                              <span className="min-w-0 whitespace-pre-wrap wrap-anywhere">
-                                {cue.originalText}
-                              </span>
-                            </li>
-                          ))}
-                        </ol>
-                      )}
-                    </>
-                  )}
-                </section>
-                {(subtitlePlatform === "netflix" || subtitlePlatform === "youtube") && (
-                  <>
-                    {!subtitleReaderBlocked && subtitleState !== "ready" && trackBusy && (
-                      <p className="my-2 text-xs text-muted-foreground" role="status">
-                        {subtitleUi.tracksChecking}
-                      </p>
-                    )}
-                    {!subtitleReaderBlocked &&
-                      subtitleState !== "ready" &&
-                      !trackBusy &&
-                      trackInfo?.status !== "unknown" &&
-                      trackInfo?.sourceKey === videoSourceKey(sourceUrl) && (
-                        <p
-                          className="my-2 text-xs text-muted-foreground wrap-anywhere"
-                          role="status"
-                        >
-                          {(() => {
-                            const available = LEARNING_LANGUAGES.filter(language =>
-                              trackInfo.tracks.some(track =>
-                                subtitleLanguageMatches(language, track.language),
-                              ),
-                            );
-                            const names = available.map(
-                              language =>
-                                learningLanguageName(language, uiLocale) +
-                                (trackInfo.tracks.some(
-                                  track =>
-                                    subtitleLanguageMatches(language, track.language) &&
-                                    track.kind === "manual",
-                                )
-                                  ? ""
-                                  : " (" + subtitleUi.tracksAuto + ")"),
-                            );
-                            const summary = subtitleMessage(subtitleUi.tracksAvailable, {
-                              languages: names.join("、") || subtitleUi.tracksNone,
-                            });
-                            return available.includes(profile.targetLanguage)
-                              ? summary
-                              : summary +
-                                  " " +
-                                  subtitleMessage(subtitleUi.tracksMissing, {
+                </>
+              )}
+            </div>
+            <section
+              aria-label={subtitleLayout.heading}
+              data-ui="subtitleState"
+              data-state={subtitleState}
+              className="mt-4 grid min-w-0 gap-2"
+            >
+              <h3 className="text-ui-heading font-semibold">{subtitleLayout.heading}</h3>
+              <div
+                className="relative mt-1 grid min-w-0 gap-2 [&_[data-slot=select-trigger]]:min-w-0 [&_[data-slot=select-trigger]]:w-full [&_[data-slot=input]]:min-w-0 [&_[data-slot=input]]:w-full"
+                data-ui="settingField"
+              >
+                <div className="relative flex min-w-0 items-center gap-2">
+                  <label
+                    className="m-0 min-w-0 text-xs font-semibold leading-5"
+                    htmlFor="learning-target"
+                  >
+                    {t("targetLanguage")}
+                  </label>
+                  <SettingInfo
+                    label={t("targetLanguage")}
+                    infoLabel={settingsCopy.infoLabel}
+                    explanation={settingsCopy.fieldHints.targetLanguage}
+                  />
+                </div>
+                <SearchableSelectField
+                  id="learning-target"
+                  ariaLabel={t("targetLanguage")}
+                  value={profile.targetLanguage}
+                  onValueChange={chooseLearningLanguage}
+                  disabled={checking}
+                  options={learningLanguageOptions(uiLocale).map(option => ({
+                    ...option,
+                    description: subtitleReaderBlocked
+                      ? undefined
+                      : subtitleTrackLabel(option.value),
+                  }))}
+                  copy={LEARNING_LANGUAGE_SEARCH_COPY[uiLocale]}
+                />
+              </div>
+              {(subtitleState !== "idle" || subtitleReaderBlocked || selectedSubtitleKind) && (
+                <div
+                  role={subtitleState === "error" ? "alert" : "status"}
+                  className="grid gap-1.5 text-ui-body wrap-anywhere"
+                >
+                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    {(subtitleState !== "idle" || subtitleReaderBlocked) && (
+                      <span className="flex min-w-0 items-center gap-2 font-medium">
+                        {subtitleState === "ready" && (
+                          <Check aria-hidden="true" className="size-4 shrink-0" />
+                        )}
+                        {subtitleState === "loading" && (
+                          <LoaderCircle
+                            aria-hidden="true"
+                            className="size-4 shrink-0 motion-safe:animate-spin"
+                          />
+                        )}
+                        {subtitleState === "error" && !subtitleReaderBlocked && (
+                          <AlertCircle
+                            aria-hidden="true"
+                            className="size-4 shrink-0 text-destructive"
+                          />
+                        )}
+                        {subtitleState === "ready"
+                          ? subtitleMessage(subtitleLayout.loaded, {
+                              language: learningLanguageName(profile.targetLanguage, uiLocale),
+                              count: cues.length,
+                            })
+                          : subtitleReaderBlocked
+                            ? subtitleLayout.empty
+                            : subtitleState === "loading"
+                              ? subtitleMessage(subtitleUi.loadingLanguage, {
+                                  language: learningLanguageName(profile.targetLanguage, uiLocale),
+                                })
+                              : subtitleState === "error"
+                                ? subtitleMessage(subtitleLayout.failed, {
                                     language: learningLanguageName(
                                       profile.targetLanguage,
                                       uiLocale,
                                     ),
-                                  });
-                          })()}
-                        </p>
-                      )}
-
-                    {!subtitleReaderBlocked && subtitleState !== "ready" && (
-                      <Button
-                        size="sm"
-                        className="min-w-0 text-center leading-[1.4] whitespace-normal wrap-anywhere"
-                        disabled={
-                          subtitleReaderBlocked ||
-                          subtitleBusy ||
-                          metadataBusy ||
-                          checking ||
-                          generating
-                        }
-                        onClick={() => void fetchCurrentSubtitles()}
-                      >
-                        {subtitleBusy
-                          ? subtitleUi.busy
-                          : subtitleState === "error"
-                            ? subtitleLayout.retry
-                            : subtitleUi.button}
-                      </Button>
+                                  })
+                                : subtitleLayout.empty}
+                      </span>
                     )}
-                    {(videoRecoveryUrl || videoRecovery.unavailable) && (
-                      <div
-                        className="mt-2 flex flex-wrap items-center gap-2 [&>*]:min-w-0 [&>*]:max-w-full"
-                        data-ui="actions"
-                      >
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={
-                            reloadingVideoTab || videoRecovery.busy || subtitleBusy || metadataBusy
-                          }
-                          onClick={() => {
-                            if (videoRecovery.unavailable) {
-                              subtitleDraft.clearRecovery();
-                              void videoRecovery.reload();
-                            } else void reloadVideoReader();
-                          }}
+                    {!subtitleReaderBlocked &&
+                      subtitleState !== "ready" &&
+                      selectedSubtitleKind && (
+                        <span
+                          className="text-xs font-normal text-muted-foreground"
+                          data-ui="subtitleTrackKind"
                         >
-                          {reloadingVideoTab || videoRecovery.busy
-                            ? subtitleUi.reloadingTab
-                            : subtitleLayout.reloadVideo}
-                        </Button>
-                      </div>
+                          {subtitleTrackLabel(profile.targetLanguage)}
+                        </span>
+                      )}
+                  </p>
+                  {!subtitleReaderBlocked &&
+                    subtitleState !== "loading" &&
+                    (subtitleState === "error" ||
+                      subtitleTone === "missing" ||
+                      subtitleTone === "error") && (
+                      <p className="text-ui-body text-muted-foreground">
+                        {subtitleRecoveryCopy
+                          ? subtitleRecoveryCopy
+                          : subtitleMessage(subtitleUi.languageNotReady, {
+                              language: learningLanguageName(profile.targetLanguage, uiLocale),
+                            })}
+                      </p>
                     )}
-                  </>
-                )}
-                <Disclosure
-                  className="mt-2 min-w-0 [&>div]:border-b-0"
-                  key={subtitlePlatform + ":" + String(subtitleState === "error")}
-                  defaultOpen={subtitleState === "error"}
-                  title={<>{flow.otherSubtitles}</>}
-                >
-                  {subtitlePlatform !== "netflix" && subtitlePlatform !== "youtube" && (
-                    <p
-                      className="my-[7px_12px] text-xs leading-[1.55] text-muted-foreground"
-                      data-ui="hint"
-                    >
-                      {t("subtitleHint")}
+                  {subtitleState === "ready" && captionSource?.origin === "manual" && (
+                    <p className="text-xs text-muted-foreground">
+                      {subtitleLayout.source}：
+                      {fileName ? fileName.split(".").pop()?.toUpperCase() : subtitleLayout.paste}
                     </p>
                   )}
-                  <SubtitleImport
-                    value={
-                      subtitlePasteDrafts[captionCacheKey(sourceUrl, profile.targetLanguage)] ??
-                      (captionSource?.origin === "manual" && !fileName ? raw : "")
-                    }
-                    onValueChange={text => subtitleDraft.setPasteDraft(text)}
-                    onFile={onFile}
-                    onPaste={usePastedSubtitles}
-                    disabled={subtitleBusy || checking || generating}
-                    importedFileLabel={fileName ? t("importedFile", { name: fileName }) : undefined}
-                    copy={{
-                      hint: t("subtitleImportHint"),
-                      fileTab: t("subtitleFileTab"),
-                      pasteTab: t("subtitlePasteTab"),
-                      fileHint: t("subtitleFileHint"),
-                      fileButton: t("importSubtitleFile"),
-                      pasteLabel: t("pasteSubtitles"),
-                      pasteButton: t("usePastedSubtitles"),
-                      placeholder: t("subtitlePlaceholder"),
-                    }}
-                  />
-                </Disclosure>
-              </PageSection>
-
-              <PageSection
-                framed
-                className="[&_[data-ui=hint]]:my-[4px_9px] [&_[data-ui=settingField]_[data-slot=select-trigger]]:min-h-8 [&_[data-ui=settingField]_[data-slot=select-trigger]]:w-full [&_[data-ui=advancedLessonSettings]]:mt-4 [&_[data-ui=advancedLessonSettings]>div]:border-b-0"
-              >
-                <h2>{flow.learning}</h2>
-                <div className="my-3 grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,240px),1fr))] gap-x-4 gap-y-3 [&_[data-ui=settingField]]:m-0">
-                  <div
-                    className="relative my-3 min-w-0 [&_[data-slot=select-trigger]]:min-w-0 [&_[data-slot=select-trigger]]:w-full [&_[data-slot=input]]:min-w-0 [&_[data-slot=input]]:w-full only:col-span-full"
-                    data-ui="settingField"
-                  >
-                    <div className="relative mb-[6px] flex min-w-0 items-center gap-2">
-                      <label
-                        className="m-0 min-w-0 text-xs font-semibold leading-5"
-                        htmlFor="learning-target"
+                </div>
+              )}
+              {showVideoRecovery && (
+                <VideoConnectionNotice
+                  locale={uiLocale}
+                  hasSubtitles={captionsReady}
+                  failed={videoRecovery.failed}
+                />
+              )}
+              {(captionsReady || showVideoRecovery) && (
+                <>
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    {captionsReady && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        aria-expanded={subtitlePreview}
+                        aria-controls="subtitle-preview"
+                        disabled={subtitleBusy}
+                        onClick={() =>
+                          createFlow.edit(current => ({
+                            subtitlePreview: !current.subtitlePreview,
+                          }))
+                        }
                       >
-                        {t("targetLanguage")}
-                      </label>
-                      <SettingInfo
-                        label={t("targetLanguage")}
-                        infoLabel={settingsCopy.infoLabel}
-                        explanation={settingsCopy.fieldHints.targetLanguage}
+                        {subtitlePreview ? subtitleLayout.close : subtitleLayout.preview}
+                      </Button>
+                    )}
+                    {showVideoRecovery && (
+                      <VideoConnectionReloadButton
+                        locale={uiLocale}
+                        busy={reloadingVideoTab || videoRecovery.busy}
+                        disabled={subtitleBusy || metadataBusy}
+                        onReload={reloadVideoReader}
                       />
-                    </div>
-                    <SearchableSelectField
-                      id="learning-target"
-                      ariaLabel={t("targetLanguage")}
-                      value={profile.targetLanguage}
-                      onValueChange={chooseLearningLanguage}
-                      disabled={checking || generating}
-                      options={learningLanguageOptions(uiLocale)}
-                      copy={LEARNING_LANGUAGE_SEARCH_COPY[uiLocale]}
-                    />
+                    )}
+                    {!subtitleReaderBlocked &&
+                      (subtitlePlatform === "netflix" || subtitlePlatform === "youtube") && (
+                        <ActionFeedbackButton
+                          variant="ghost"
+                          data-ui="subtitle-fetch-button"
+                          label={subtitleLayout.refresh}
+                          busyLabel={subtitleLayout.buttonBusy}
+                          successLabel={subtitleLayout.buttonSuccess}
+                          busy={subtitleBusy}
+                          success={
+                            !!subtitleFetchSuccess &&
+                            subtitleFetchSuccess.sourceKey === videoSourceKey(sourceUrl) &&
+                            subtitleFetchSuccess.language === profile.targetLanguage
+                          }
+                          disabled={
+                            subtitleReaderBlocked || subtitleBusy || metadataBusy || checking
+                          }
+                          onClick={() => void fetchCurrentSubtitles()}
+                        />
+                      )}
                   </div>
-                  <div
-                    className="relative my-3 min-w-0 [&_[data-slot=select-trigger]]:min-w-0 [&_[data-slot=select-trigger]]:w-full [&_[data-slot=input]]:min-w-0 [&_[data-slot=input]]:w-full only:col-span-full"
-                    data-ui="settingField"
+                </>
+              )}
+              {(subtitlePlatform === "netflix" || subtitlePlatform === "youtube") && (
+                <>
+                  {!subtitleReaderBlocked && !captionsReady && (
+                    <ActionFeedbackButton
+                      variant="outline"
+                      data-ui="subtitle-fetch-button"
+                      label={subtitleState === "error" ? subtitleLayout.retry : subtitleUi.button}
+                      busyLabel={subtitleLayout.buttonBusy}
+                      successLabel={subtitleLayout.buttonSuccess}
+                      busy={subtitleBusy}
+                      success={
+                        !!subtitleFetchSuccess &&
+                        subtitleFetchSuccess.sourceKey === videoSourceKey(sourceUrl) &&
+                        subtitleFetchSuccess.language === profile.targetLanguage
+                      }
+                      className="w-fit min-w-0 text-center whitespace-normal wrap-anywhere"
+                      disabled={subtitleReaderBlocked || subtitleBusy || metadataBusy || checking}
+                      onClick={() => void fetchCurrentSubtitles()}
+                    />
+                  )}
+                </>
+              )}
+            </section>
+            <Disclosure
+              className="mt-2 min-w-0 [&>div]:border-b-0"
+              data-ui="subtitleImport"
+              key={subtitlePlatform}
+              defaultOpen={subtitlePlatform !== "netflix" && subtitlePlatform !== "youtube"}
+              title={<>{subtitleLayout.importAction}</>}
+            >
+              {subtitlePlatform !== "netflix" && subtitlePlatform !== "youtube" && (
+                <p className="my-2 text-ui-body text-muted-foreground" data-ui="hint">
+                  {t("subtitleHint")}
+                </p>
+              )}
+              <SubtitleImport
+                value={
+                  subtitlePasteDrafts[captionCacheKey(sourceUrl, profile.targetLanguage)] ??
+                  (captionSource?.origin === "manual" && !fileName ? raw : "")
+                }
+                onValueChange={text => subtitleDraft.setPasteDraft(text)}
+                onFile={onFile}
+                onPaste={usePastedSubtitles}
+                disabled={subtitleBusy || checking}
+                importedFileLabel={fileName ? t("importedFile", { name: fileName }) : undefined}
+                copy={{
+                  hint: t("subtitleImportHint"),
+                  fileTab: t("subtitleFileTab"),
+                  pasteTab: t("subtitlePasteTab"),
+                  fileHint: t("subtitleFileHint"),
+                  fileButton: t("importSubtitleFile"),
+                  pasteLabel: t("pasteSubtitles"),
+                  pasteButton: t("usePastedSubtitles"),
+                  placeholder: t("subtitlePlaceholder"),
+                }}
+              />
+            </Disclosure>
+            {captionsReady && (
+              <div className="border-t border-border pt-4">
+                <AnalysisRangePicker
+                  cues={cues}
+                  value={analysisSelection}
+                  onChange={value => createFlow.edit({ analysisSelection: value })}
+                  durationMs={analysisDurationMs}
+                  estimated={videoDurationMs === undefined}
+                  connected={videoConnection.connected && !subtitleReaderBlocked}
+                  adapter={analysisAdapter}
+                  url={sourceUrl}
+                  locale={uiLocale}
+                  onError={setError}
+                />
+              </div>
+            )}
+          </PageSection>
+
+          <div hidden={createStep !== 1}>
+            <Tabs
+              value={contentMode}
+              onValueChange={value =>
+                createFlow.edit({ contentMode: value as "standard" | "custom" })
+              }
+            >
+              <TabsList aria-label={customUi.type} className="grid h-auto grid-cols-2">
+                <TabsTrigger value="standard" className="min-h-9 whitespace-normal text-xs">
+                  {customUi.standard}
+                </TabsTrigger>
+                <TabsTrigger value="custom" className="min-h-9 whitespace-normal text-xs">
+                  {customUi.markdown}
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </div>
+          <PageSection framed hidden={createStep !== 1 || contentMode !== "custom"}>
+            <h2>{ux.contentSettings}</h2>
+            <CustomPrompt
+              locale={uiLocale}
+              prompt={customPrompt}
+              onPrompt={value => createFlow.edit({ customPrompt: value })}
+              context={customContext}
+              onContext={value => createFlow.edit({ customContext: value })}
+            />
+          </PageSection>
+          <PageSection
+            framed
+            hidden={createStep !== 1 || contentMode !== "standard"}
+            className="[&_[data-ui=hint]]:my-[4px_9px] [&_[data-ui=settingField]_[data-slot=select-trigger]]:min-h-8 [&_[data-ui=settingField]_[data-slot=select-trigger]]:w-full [&_[data-ui=advancedLessonSettings]]:mt-4 [&_[data-ui=advancedLessonSettings]>div]:border-b-0"
+          >
+            <h2>{ux.contentSettings}</h2>
+            <div className="my-3 grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,240px),1fr))] gap-x-4 gap-y-3 [&_[data-ui=settingField]]:m-0">
+              <div
+                className="relative my-3 min-w-0 [&_[data-slot=select-trigger]]:min-w-0 [&_[data-slot=select-trigger]]:w-full [&_[data-slot=input]]:min-w-0 [&_[data-slot=input]]:w-full only:col-span-full"
+                data-ui="settingField"
+              >
+                <div className="relative mb-[6px] flex min-w-0 items-center gap-2">
+                  <label
+                    className="m-0 min-w-0 text-xs font-semibold leading-5"
+                    htmlFor="learning-level"
                   >
-                    <div className="relative mb-[6px] flex min-w-0 items-center gap-2">
-                      <label
-                        className="m-0 min-w-0 text-xs font-semibold leading-5"
-                        htmlFor="learning-level"
-                      >
-                        {t("level")}
-                      </label>
-                      <SettingInfo
-                        label={t("level")}
-                        infoLabel={settingsCopy.infoLabel}
-                        explanation={levelHint(settingsCopy, profile.targetLanguage)}
-                        items={levelOptions.map(value => {
-                          const info = settingsCopy.levels[profile.targetLanguage][value];
-                          return {
-                            value,
-                            label: info?.label ?? value,
-                            description: info?.description ?? "",
-                          };
-                        })}
-                      />
-                    </div>
-                    <SelectField
-                      id="learning-level"
-                      ariaLabel={t("level")}
-                      value={profile.level}
-                      onValueChange={level => setProfile(current => ({ ...current, level }))}
-                      options={levelOptions.map(level => ({
-                        value: level,
-                        label:
-                          level +
+                    {t("level")}
+                  </label>
+                  <SettingInfo
+                    label={t("level")}
+                    infoLabel={settingsCopy.infoLabel}
+                    explanation={levelHint(settingsCopy, profile.targetLanguage, profile.level)}
+                    items={levelOptions.map(value => {
+                      const info = settingsCopy.levels[profile.targetLanguage][value];
+                      return {
+                        value,
+                        valueLabel: value === UNRESTRICTED_LEVEL ? "" : value,
+                        label: info?.label ?? value,
+                        description: info?.description ?? "",
+                      };
+                    })}
+                  />
+                </div>
+                <SelectField
+                  id="learning-level"
+                  ariaLabel={t("level")}
+                  value={profile.level}
+                  onValueChange={level => setProfile(current => ({ ...current, level }))}
+                  options={levelOptions.map(level => ({
+                    value: level,
+                    label:
+                      level === UNRESTRICTED_LEVEL
+                        ? learningLevelLabel(uiLocale, level)
+                        : level +
                           " · " +
                           (settingsCopy.levels[profile.targetLanguage][level]?.label ?? level),
-                      }))}
-                    />
-                  </div>
-                  <div
-                    className="relative my-3 min-w-0 [&_[data-slot=select-trigger]]:min-w-0 [&_[data-slot=select-trigger]]:w-full [&_[data-slot=input]]:min-w-0 [&_[data-slot=input]]:w-full only:col-span-full"
-                    data-ui="settingField"
+                  }))}
+                />
+              </div>
+              <div
+                className="relative my-3 min-w-0 [&_[data-slot=select-trigger]]:min-w-0 [&_[data-slot=select-trigger]]:w-full [&_[data-slot=input]]:min-w-0 [&_[data-slot=input]]:w-full only:col-span-full"
+                data-ui="settingField"
+              >
+                <div className="relative mb-[6px] flex min-w-0 items-center gap-2">
+                  <label
+                    className="m-0 min-w-0 text-xs font-semibold leading-5"
+                    htmlFor="learning-length"
                   >
-                    <div className="relative mb-[6px] flex min-w-0 items-center gap-2">
-                      <label
-                        className="m-0 min-w-0 text-xs font-semibold leading-5"
-                        htmlFor="learning-length"
-                      >
-                        {t("lessonLength")}
-                      </label>
-                      <SettingInfo
-                        label={t("lessonLength")}
-                        infoLabel={settingsCopy.infoLabel}
-                        explanation={t("lessonLengthHint")}
-                      />
-                    </div>
-                    <SelectField
-                      id="learning-length"
-                      ariaLabel={t("lessonLength")}
-                      value={String(profile.sceneCount)}
-                      onValueChange={value =>
-                        setProfile(current =>
-                          contextualGenerationProfile({
-                            ...current,
-                            sceneCount: normalizeLessonLength(Number(value)),
-                          }),
-                        )
-                      }
-                      options={[
-                        { value: "2", label: t("lessonLengthShort") },
-                        { value: "4", label: t("lessonLengthStandard") },
-                        { value: "6", label: t("lessonLengthRich") },
-                      ]}
-                    />
-                  </div>
-                  <div
-                    className="relative my-3 min-w-0 [&_[data-slot=select-trigger]]:min-w-0 [&_[data-slot=select-trigger]]:w-full [&_[data-slot=input]]:min-w-0 [&_[data-slot=input]]:w-full only:col-span-full"
-                    data-ui="settingField"
-                  >
-                    <div className="relative mb-[6px] flex min-w-0 items-center gap-2">
-                      <label
-                        className="m-0 min-w-0 text-xs font-semibold leading-5"
-                        htmlFor="contextual-examples"
-                      >
-                        {t("contextualExamples")}
-                      </label>
-                      <SettingInfo
-                        label={t("contextualExamples")}
-                        infoLabel={settingsCopy.infoLabel}
-                        explanation={t("contextualExamplesHint")}
-                      />
-                    </div>
-                    <SelectField
-                      id="contextual-examples"
-                      ariaLabel={t("contextualExamples")}
-                      value={String(profile.contextualExampleCount ?? 2)}
-                      onValueChange={value =>
-                        setProfile(current => ({
-                          ...current,
-                          contextualExampleCount: Number(value),
-                        }))
-                      }
-                      options={[1, 2, 3].map(value => ({
-                        value: String(value),
-                        label: t("contextualExamplesValue", { count: value }),
-                      }))}
-                    />
-                  </div>
+                    {t("lessonLength")}
+                  </label>
+                  <SettingInfo
+                    label={t("lessonLength")}
+                    infoLabel={settingsCopy.infoLabel}
+                    explanation={t("lessonLengthHint")}
+                  />
                 </div>
-                <Disclosure
-                  className="my-2 min-w-0"
-                  data-ui="advancedLessonSettings"
-                  title={<>{t("advancedLessonSettings")}</>}
-                >
-                  <div
-                    className="relative my-3 min-w-0 [&_[data-slot=select-trigger]]:min-w-0 [&_[data-slot=select-trigger]]:w-full [&_[data-slot=input]]:min-w-0 [&_[data-slot=input]]:w-full only:col-span-full"
-                    data-ui="settingField"
+                <SelectField
+                  id="learning-length"
+                  ariaLabel={t("lessonLength")}
+                  value={String(profile.sceneCount)}
+                  onValueChange={value =>
+                    setProfile(current =>
+                      contextualGenerationProfile({
+                        ...current,
+                        sceneCount: normalizeLessonLength(Number(value)),
+                      }),
+                    )
+                  }
+                  options={[
+                    { value: "2", label: t("lessonLengthShort") },
+                    { value: "4", label: t("lessonLengthStandard") },
+                    { value: "6", label: t("lessonLengthRich") },
+                  ]}
+                />
+              </div>
+            </div>
+            <Disclosure
+              className="my-2 min-w-0"
+              data-ui="advancedLessonSettings"
+              title={<>{t("advancedLessonSettings")}</>}
+            >
+              <div
+                className="relative my-3 min-w-0 [&_[data-slot=select-trigger]]:min-w-0 [&_[data-slot=select-trigger]]:w-full [&_[data-slot=input]]:min-w-0 [&_[data-slot=input]]:w-full only:col-span-full"
+                data-ui="settingField"
+              >
+                <div className="relative mb-[6px] flex min-w-0 items-center gap-2">
+                  <label
+                    className="m-0 min-w-0 text-xs font-semibold leading-5"
+                    htmlFor="learning-explanation-language"
                   >
-                    <div className="relative mb-[6px] flex min-w-0 items-center gap-2">
-                      <label
-                        className="m-0 min-w-0 text-xs font-semibold leading-5"
-                        htmlFor="learning-explanation-language"
-                      >
-                        {t("instructionLanguage")}
-                      </label>
-                      <SettingInfo
-                        label={t("instructionLanguage")}
-                        infoLabel={settingsCopy.infoLabel}
-                        explanation={settingsCopy.fieldHints.instructionLanguage}
-                      />
-                    </div>
-                    <SelectField
-                      id="learning-explanation-language"
-                      ariaLabel={t("instructionLanguage")}
-                      value={
-                        explanationLanguageMode === "auto"
-                          ? "__auto__"
-                          : profile.instructionLanguage
-                      }
-                      onValueChange={value => {
-                        if (value === "__auto__") {
-                          setExplanationLanguageMode("auto");
-                          setProfile(current => ({ ...current, instructionLanguage: uiLocale }));
-                        } else {
-                          setExplanationLanguageMode("custom");
-                          setProfile(current => ({
-                            ...current,
-                            instructionLanguage: value as LearningProfile["instructionLanguage"],
-                          }));
-                        }
-                      }}
-                      options={[
-                        { value: "__auto__", label: t("explanationAuto") },
-                        ...EXPLANATION_LANGUAGES.map(value => ({
-                          value,
-                          label: explanationLanguageName(value, uiLocale),
-                        })),
-                      ]}
-                    />
-                  </div>
-                </Disclosure>
-              </PageSection>
+                    {t("instructionLanguage")}
+                  </label>
+                  <SettingInfo
+                    label={t("instructionLanguage")}
+                    infoLabel={settingsCopy.infoLabel}
+                    explanation={settingsCopy.fieldHints.instructionLanguage}
+                  />
+                </div>
+                <SearchableSelectField
+                  id="learning-explanation-language"
+                  ariaLabel={t("instructionLanguage")}
+                  value={
+                    explanationLanguageMode === "auto" ? "__auto__" : profile.instructionLanguage
+                  }
+                  onValueChange={value => {
+                    if (value === "__auto__") {
+                      setExplanationLanguageMode("auto");
+                      setProfile(current => ({ ...current, instructionLanguage: uiLocale }));
+                    } else {
+                      setExplanationLanguageMode("custom");
+                      setProfile(current => ({
+                        ...current,
+                        instructionLanguage: value as LearningProfile["instructionLanguage"],
+                      }));
+                    }
+                  }}
+                  options={[
+                    { value: "__auto__", label: t("explanationAuto") },
+                    ...learningLanguageOptions(uiLocale).map(option => ({
+                      ...option,
+                      label: explanationLanguageName(option.value, uiLocale),
+                    })),
+                  ]}
+                  copy={LEARNING_LANGUAGE_SEARCH_COPY[uiLocale]}
+                />
+              </div>
+            </Disclosure>
+          </PageSection>
 
-              <PageSection framed>
-                <h2>{flow.generate}</h2>
-                {duplicateWarning && (
-                  <Alert
-                    className="my-3 min-w-0 wrap-anywhere"
-                    aria-label={t("duplicateConfirmLabel")}
+          <PageSection framed hidden={createStep !== 2} data-ui="create-confirmation">
+            <h2>{ux.confirm}</h2>
+            <section
+              className="grid gap-2 border-b border-border pb-4"
+              data-ui="confirmation-summary"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-ui-heading font-semibold">{flow.video}</h3>
+                <Button size="sm" variant="ghost" onClick={() => createFlow.goTo(0)}>
+                  {ux.edit}
+                </Button>
+              </div>
+              <div className="grid min-w-0 gap-1">
+                <p className="line-clamp-2 wrap-anywhere" title={title}>
+                  {title}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {subtitleMessage(subtitleLayout.loaded, {
+                    language: learningLanguageName(profile.targetLanguage, uiLocale),
+                    count: cues.length,
+                  })}{" "}
+                  ·{" "}
+                  {
+                    analysisRangeCopy(uiLocale)[
+                      analysisSelection.mode === "first"
+                        ? "first"
+                        : analysisSelection.mode === "second"
+                          ? "second"
+                          : analysisSelection.mode === "custom"
+                            ? "custom"
+                            : "full"
+                    ]
+                  }
+                </p>
+              </div>
+              <div className="flex min-w-0 items-center justify-between gap-2">
+                <div className="grid min-w-0 gap-1">
+                  <h3 className="text-ui-heading font-semibold">{ux.contentSettings}</h3>
+                  <p>
+                    {contentMode === "standard"
+                      ? customUi.standard + " · " + learningLevelLabel(uiLocale, profile.level)
+                      : customUi.markdown}
+                  </p>
+                </div>
+                <Button size="sm" variant="ghost" onClick={() => createFlow.goTo(1)}>
+                  {ux.edit}
+                </Button>
+              </div>
+              {contentMode === "standard" && (
+                <p
+                  className="text-ui-body text-muted-foreground wrap-anywhere"
+                  data-ui="confirmation-content-hint"
+                >
+                  {t("lessonContentSummary", { scenes: profile.sceneCount, examples: 1 })}
+                </p>
+              )}
+            </section>
+            <Dialog
+              open={!!duplicateWarning}
+              onOpenChange={open => {
+                if (!open) cancelDuplicate();
+              }}
+            >
+              <DialogContent
+                showCloseButton={false}
+                className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+              >
+                <DialogTitleBar closeLabel={t("cancelNoGeneration")}>
+                  {t("duplicateFound", { count: duplicateWarning?.matches.length ?? 0 })}
+                </DialogTitleBar>
+                <DialogDescription className="text-ui-body">
+                  {t("duplicateNewVersion")}
+                </DialogDescription>
+                {duplicateWarning?.matches.map(match => (
+                  <div
+                    className="mb-2 min-w-0 max-w-full rounded-[var(--radius)] border border-border p-3 text-ui-body wrap-anywhere [&_p]:mt-2 [&_p]:text-ui-label [&_p]:text-muted-foreground"
+                    key={match.documentId}
                   >
-                    <AlertTitle>
-                      {t("duplicateFound", { count: duplicateWarning.matches.length })}
-                    </AlertTitle>
-                    <p
-                      className="my-[7px_12px] text-xs leading-[1.55] text-muted-foreground"
-                      data-ui="hint"
-                    >
-                      {t("duplicateNewVersion")}
+                    <strong className="font-semibold">{match.title}</strong>
+                    <p>
+                      {new Date(match.createdAt).toLocaleString(uiLocale)}
+                      {match.jobStatus &&
+                      match.jobStatus !== "completed" &&
+                      Object.hasOwn(jobStatusKeys, match.jobStatus)
+                        ? " · " + t(jobStatusKeys[match.jobStatus as JobSummary["status"]])
+                        : ""}
                     </p>
-                    {duplicateWarning.matches.map(match => (
-                      <div
-                        className="mb-2 min-w-0 max-w-full rounded-[var(--radius)] border border-border p-3 text-[13px] wrap-anywhere [&_strong]:mr-2 [&_strong]:text-primary [&_p]:mt-[6px] [&_p]:text-xs [&_p]:text-muted-foreground"
-                        key={match.documentId}
-                      >
-                        <strong>{match.title}</strong>
-                        <p>
-                          {new Date(match.createdAt).toLocaleString(uiLocale)} · {match.destination}{" "}
-                          · {t(match.exactSettings ? "sameSettings" : "differentSettings")}
-                          {match.jobStatus ? " · " + match.jobStatus : ""}
-                        </p>
-                        <div
-                          className="mt-2 flex flex-wrap items-center gap-2 [&>*]:min-w-0 [&>*]:max-w-full"
-                          data-ui="actions"
-                        >
-                          {match.local && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => {
-                                cancelDuplicate();
-                                openSavedDocument(match.documentId);
-                              }}
-                            >
-                              {t("openExisting")}
-                            </Button>
-                          )}
-                          {match.url && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => void chrome.tabs.create({ url: match.url })}
-                            >
-                              {t("openInDrive")}
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
                     <div
                       className="mt-2 flex flex-wrap items-center gap-2 [&>*]:min-w-0 [&>*]:max-w-full"
                       data-ui="actions"
                     >
-                      <Button variant="destructive" size="sm" onClick={confirmRegeneration}>
-                        {t("confirmNewVersion")}
-                      </Button>
-                      <Button variant="outline" size="sm" onClick={cancelDuplicate}>
-                        {t("cancelNoGeneration")}
+                      {match.local && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            cancelDuplicate();
+                            openSavedDocument(match.documentId);
+                          }}
+                        >
+                          {t("openExisting")}
+                        </Button>
+                      )}
+                      {match.url && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void chrome.tabs.create({ url: match.url })}
+                        >
+                          {t("openInDrive")}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+                <div
+                  className="mt-2 flex flex-wrap items-center gap-2 [&>*]:min-w-0 [&>*]:max-w-full"
+                  data-ui="actions"
+                >
+                  <Button size="sm" onClick={confirmRegeneration}>
+                    {t("confirmNewVersion")}
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={cancelDuplicate}>
+                    {t("cancelNoGeneration")}
+                  </Button>
+                </div>
+              </DialogContent>
+            </Dialog>
+            <RequestModelSelection
+              locale={uiLocale}
+              customModels={customModels[generationAgent.provider] ?? []}
+              onCustomModel={modelId => rememberCustomModel(generationAgent.provider, modelId)}
+              selected={generationAgent}
+              providers={agentCatalog}
+              available={hostReady && !checking}
+              onChange={value => createFlow.edit({ requestAgent: value })}
+              onReady={setGenerationServiceReady}
+              onConfigure={() => {
+                setReturnPage("create");
+                setSettingsSection("ai");
+                setPage("settings");
+              }}
+            />
+            <section
+              className="mt-4 grid min-w-0 gap-2 border-t border-border pt-4"
+              data-ui="requestStorage"
+            >
+              <h3 className="text-ui-heading font-semibold">{t("storageLocation")}</h3>
+              <RequestFolderSelection
+                locale={uiLocale}
+                directory={requestDestination?.directory ?? destination.directory}
+                defaultPath={t("defaultFolder")}
+                disabled={!hostReady || storageBusy || checking}
+                onChoose={() => void chooseFolder(true)}
+              />
+              <RequestBackupSwitch
+                locale={uiLocale}
+                enabled={(requestBackup ?? backup).enabled}
+                disabled={!driveAccessVerified || checking}
+                accountEmail={driveAccounts.find(account => account.id === selectedDriveId)?.email}
+                accessStatus={
+                  !driveAccountsLoaded
+                    ? "checking"
+                    : !selectedDriveId
+                      ? "disconnected"
+                      : driveAccess?.accountId === selectedDriveId
+                        ? driveAccess.status
+                        : "checking"
+                }
+                onChange={enabled =>
+                  createFlow.edit({
+                    requestBackup: {
+                      ...(requestBackup ?? backup),
+                      enabled,
+                      accountId: selectedDriveId,
+                    },
+                  })
+                }
+                onSettings={() => {
+                  setReturnPage("create");
+                  setSettingsSection("storage");
+                  setPage("settings");
+                }}
+              />
+            </section>
+            <GenerationEstimate
+              locale={uiLocale}
+              payload={estimatePayload}
+              available={createStep === 2 && hostReady && generationServiceReady && !checking}
+            />
+          </PageSection>
+        </CreateFrame>
+
+        <main
+          id={basePage === "lesson" ? undefined : "page-panel-lessons"}
+          ref={libraryMotionRef}
+          aria-labelledby="page-nav-lessons"
+          className="mx-auto w-full min-w-0 max-w-[640px]"
+          hidden={basePage !== "lessons"}
+        >
+          <Tabs
+            value={libraryView}
+            onValueChange={view => setLibraryView(view === "favorites" ? "favorites" : "all")}
+            className="pt-3"
+          >
+            <div className="px-3">
+              <TabsList className="grid w-full grid-cols-2">
+                <TabsTrigger value="all">{favoritesCopy(uiLocale).lessons}</TabsTrigger>
+                <TabsTrigger value="favorites">{favoritesCopy(uiLocale).title}</TabsTrigger>
+              </TabsList>
+            </div>
+            <TabsContent value="favorites" className="mt-0">
+              <FavoritesLibrary
+                locale={uiLocale}
+                defaultAccountId={selectedDriveId}
+                active={basePage === "lessons"}
+                accounts={driveAccounts}
+                onOpen={openFavorite}
+                onConnect={accountId => connectDrive("library", accountId)}
+              />
+            </TabsContent>
+            <TabsContent value="all" className="mt-0 p-3">
+              <VideoLibrary
+                localCustom={localCustom}
+                cloudCustom={cloudCustom}
+                onOpenCustom={openCustomDocument}
+                onRestoreCustom={restoreCustom}
+                onCreate={() => {
+                  createFlow.goTo(0);
+                  setPage("create");
+                }}
+                localLessons={localLessons}
+                cloudLessons={cloudLessons}
+                driveAccounts={driveAccounts}
+                driveConfigured={driveConfigured === true}
+                lessonsBusy={lessonsBusy}
+                catalogError={catalogError}
+                catalogErrorAccountId={catalogErrorAccountId}
+                restoreBusy={restoreBusy}
+                generating={generating}
+                storageBusy={storageBusy}
+                uiLocale={uiLocale}
+                t={t}
+                onRefresh={loadLessons}
+                onConnectDrive={accountId => connectDrive("library", accountId)}
+                onOpen={openSavedDocument}
+                onRestore={restoreLesson}
+                onDeleteLocal={deleteLocalDocument}
+              />
+            </TabsContent>
+          </Tabs>
+        </main>
+
+        <Sheet
+          open={overlay}
+          onOpenChange={open => {
+            if (!open && (!unsavedCredentials || window.confirm(ux.discardCredentials))) {
+              setPage(returnPage);
+            }
+          }}
+        >
+          <SheetContent
+            closeLabel={ux.close}
+            showCloseButton={false}
+            aria-describedby={undefined}
+            className="w-full max-w-[400px] gap-0 overflow-hidden sm:max-w-[400px] outline-none data-[state=open]:duration-[320ms] data-[state=closed]:duration-[240ms]"
+            onInteractOutside={event => {
+              if (event.target instanceof Element && event.target.closest("[data-sonner-toaster]"))
+                event.preventDefault();
+            }}
+            onEscapeKeyDown={event => {
+              if (
+                event.target instanceof Element &&
+                event.target.closest('[data-ui="customModel"][data-editing="true"]')
+              )
+                event.preventDefault();
+            }}
+            onCloseAutoFocus={event => {
+              event.preventDefault();
+              restoreFocusWithoutTooltip(
+                window.document.getElementById(sheetOrigin.current) ??
+                  window.document.getElementById(
+                    sheetPage.current === "settings" ? "header-settings" : "header-activity",
+                  ),
+              );
+            }}
+          >
+            <header data-ui="sheet-header" className="shrink-0 border-b border-border px-4 py-3">
+              <SheetTitleRow closeLabel={ux.close}>
+                {sheetPage.current === "activity" ? (
+                  executionDetails ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setExecutionDetails(null);
+                        window.requestAnimationFrame(() => executionFocus.current?.focus());
+                      }}
+                    >
+                      <ArrowLeft className="size-4" />
+                      {layout.activity}
+                    </Button>
+                  ) : (
+                    <SheetTitle ref={executionHeading} tabIndex={-1} className="outline-none">
+                      {layout.activity}
+                    </SheetTitle>
+                  )
+                ) : settingsSection ? (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-8"
+                      aria-label={
+                        settingsSection === "speech-resources"
+                          ? speechDownloadCopy(uiLocale).back
+                          : t("settings")
+                      }
+                      onClick={() => {
+                        if (settingsSection === "speech-resources") {
+                          setSpeechManageFocus(true);
+                          setSettingsSection("general");
+                          window.requestAnimationFrame(() => {
+                            const scroll = window.document.querySelector(
+                              '[data-ui="sheet-scroll"]',
+                            );
+                            if (scroll) scroll.scrollTop = speechSettingsScroll.current;
+                            restoreFocusWithoutTooltip(
+                              window.document.getElementById("system-speech-manage"),
+                            );
+                          });
+                          return;
+                        }
+                        if (!unsavedCredentials || window.confirm(ux.discardCredentials))
+                          setSettingsSection(null);
+                      }}
+                    >
+                      <ArrowLeft className="size-4" aria-hidden="true" />
+                    </Button>
+                    <SheetTitle
+                      ref={
+                        settingsSection === "speech-resources" ? speechManagerHeading : undefined
+                      }
+                      tabIndex={settingsSection === "speech-resources" ? -1 : undefined}
+                      className="outline-none"
+                    >
+                      {settingsSection === "speech-resources"
+                        ? speechDownloadCopy(uiLocale).title
+                        : layout[settingsSection]}
+                    </SheetTitle>
+                  </>
+                ) : (
+                  <SheetTitle>{t("settings")}</SheetTitle>
+                )}
+              </SheetTitleRow>
+              {sheetPage.current === "activity" && executionDetails && (
+                <SheetTitle ref={executionHeading} tabIndex={-1} className="mt-2 outline-none">
+                  {customUi.details}
+                </SheetTitle>
+              )}
+            </header>
+            <div
+              data-ui="sheet-scroll"
+              ref={sheetMotionRef}
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6 [&>main>section:first-child]:pt-4"
+            >
+              {sheetPage.current === "activity" && (
+                <main id="page-panel-activity" aria-label={layout.activity}>
+                  {executionDetails && (
+                    <PageSection>
+                      <p className="mb-4 text-ui-heading font-semibold wrap-anywhere">
+                        {executionDetails.title}
+                      </p>
+                      <ExecutionDetails execution={executionDetails.execution} locale={uiLocale} />
+                      {executionDetails.markdown && (
+                        <Button
+                          variant="outline"
+                          className="mt-3"
+                          onClick={() =>
+                            exportMarkdown(executionDetails.markdown!, executionDetails.title)
+                          }
+                        >
+                          {customUi.exportMarkdown}
+                        </Button>
+                      )}
+                    </PageSection>
+                  )}
+                  <div hidden={!!executionDetails}>
+                    <TaskHistory
+                      onDetails={showExecution}
+                      jobs={jobs}
+                      cancellations={cancellations}
+                      loadingJobs={loadingJobs}
+                      hostReady={hostReady}
+                      generating={generating}
+                      storageBusy={storageBusy}
+                      agentCatalog={agentCatalog}
+                      locale={uiLocale}
+                      onConfigure={() => {
+                        setSettingsSection("ai");
+                        setPage("settings");
+                      }}
+                      t={t}
+                      onRefresh={loadJobs}
+                      onResume={jobId => runGeneration({ type: "resume", jobId })}
+                      onCancel={job => generationSession.cancelJob(job.id, job.kind ?? "standard")}
+                      onOpen={openSavedDocument}
+                      onOpenPreview={id => previewSession.open(id)}
+                      onRetryPublication={retryPublication}
+                      onRetryBackup={retryBackup}
+                      onListEnded={listEndedJobs}
+                      onDeleteRecords={deleteJobRecords}
+                      onViewVoice={viewDownloadedVoice}
+                    />
+                  </div>
+                </main>
+              )}
+
+              {sheetPage.current === "settings" && (
+                <main id="page-panel-settings" aria-label={t("settings")}>
+                  {!settingsSection && (
+                    <PageSection>
+                      <nav aria-label={t("settings")}>
+                        <ul className="grid divide-y divide-border">
+                          {(["general", "ai", "storage", "advanced"] as const).map(section => (
+                            <li key={section} className="py-2 first:pt-0 last:pb-0">
+                              <Button
+                                variant="ghost"
+                                className="h-auto min-h-12 w-full justify-between rounded-lg px-3 py-3 text-left whitespace-normal"
+                                onClick={() => setSettingsSection(section)}
+                              >
+                                <span className="min-w-0">
+                                  <span className="block text-ui-heading font-semibold">
+                                    {layout[section]}
+                                  </span>
+                                  <span className="mt-1 block whitespace-normal text-ui-label leading-relaxed text-muted-foreground wrap-anywhere">
+                                    {section === "ai" && agent.provider
+                                      ? agentDisplayName(
+                                          agent.provider,
+                                          agentCatalog.find(
+                                            provider => provider.id === agent.provider,
+                                          )?.label,
+                                        ) + (agent.modelId ? " · " + agent.modelId : "")
+                                      : section === "storage"
+                                        ? layout.storageHint
+                                        : layout[(section + "Hint") as "generalHint"]}
+                                  </span>
+                                </span>
+                                <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
+                              </Button>
+                            </li>
+                          ))}
+                        </ul>
+                      </nav>
+                    </PageSection>
+                  )}
+
+                  {settingsSection === "speech-resources" && (
+                    <PageSection className="first:pt-2">
+                      <DeferredView locale={uiLocale}>
+                        <SiriVoiceManagerPage
+                          locale={uiLocale}
+                          defaultLanguage={speechSettingsLanguage ?? profile.targetLanguage}
+                          focusVoice={speechTargetVoice}
+                        />
+                      </DeferredView>
+                    </PageSection>
+                  )}
+                  {settingsSection === "general" && (
+                    <PageSection className="grid gap-6 first:pt-2">
+                      <div className="grid min-w-0 gap-3">
+                        <h3 className="text-ui-heading font-semibold">
+                          {layout.interfaceSettings}
+                        </h3>
+                        <AppearancePreferences
+                          locale={uiLocale}
+                          browserLocale={browserLocale}
+                          localePreference={localePreference}
+                          themePreference={themePreference}
+                          onLocale={setLocalePreference}
+                          onTheme={setThemePreference}
+                        />
+                        <div className="flex min-w-0 items-center justify-between gap-3">
+                          <div className="grid min-w-0 gap-1">
+                            <label
+                              htmlFor="motion-preference"
+                              className="text-ui-label font-semibold leading-5"
+                            >
+                              {motionCopy[uiLocale].label}
+                            </label>
+                            <p
+                              id="motion-preference-hint"
+                              className="text-ui-label leading-relaxed text-muted-foreground"
+                            >
+                              {motionCopy[uiLocale].hint}
+                            </p>
+                          </div>
+                          <Switch
+                            id="motion-preference"
+                            aria-label={motionCopy[uiLocale].label}
+                            aria-describedby="motion-preference-hint"
+                            checked={motionPreference === "reduced"}
+                            onCheckedChange={checked =>
+                              setMotionPreference(checked ? "reduced" : "full")
+                            }
+                          />
+                        </div>
+                      </div>
+                      <NotificationSettings
+                        locale={uiLocale}
+                        completed={analysisNotificationsEnabled}
+                        attention={attentionNotificationsEnabled}
+                        onCompleted={setAnalysisNotificationsEnabled}
+                        onAttention={setAttentionNotificationsEnabled}
+                      />
+                      <DeferredView locale={uiLocale}>
+                        <SpeechSettingsPanel
+                          locale={uiLocale}
+                          defaultLanguage={speechSettingsLanguage ?? profile.targetLanguage}
+                          onManageVoices={language => {
+                            setSpeechManageFocus(false);
+                            setSpeechSettingsLanguage(language);
+                            setSpeechTargetVoice(null);
+                            speechSettingsScroll.current =
+                              window.document.querySelector('[data-ui="sheet-scroll"]')
+                                ?.scrollTop ?? 0;
+                            setSettingsSection("speech-resources");
+                            window.requestAnimationFrame(() => {
+                              const scroll = window.document.querySelector(
+                                '[data-ui="sheet-scroll"]',
+                              );
+                              if (scroll) scroll.scrollTop = 0;
+                              speechManagerHeading.current?.focus({ preventScroll: true });
+                            });
+                          }}
+                          restoreManageFocus={
+                            speechManageFocus ? () => setSpeechManageFocus(false) : undefined
+                          }
+                        />
+                      </DeferredView>
+                    </PageSection>
+                  )}
+                  {settingsSection === "ai" && (
+                    <PageSection className="grid gap-6">
+                      <div>
+                        <h2 id="agent-settings-heading" tabIndex={-1}>
+                          {piCopy[uiLocale].title}
+                        </h2>
+                        <p className="mb-4 text-ui-body" data-ui="hint">
+                          {piCopy[uiLocale].hint}
+                        </p>
+                        <AiModelSelection
+                          locale={uiLocale}
+                          id="settings"
+                          provider={agent.provider}
+                          modelId={agent.modelId}
+                          customModel={agent.customModel}
+                          customModels={customModels[agent.provider] ?? []}
+                          onRemoveCustomModel={modelId =>
+                            setCustomModels(previous => ({
+                              ...previous,
+                              [agent.provider]: (previous[agent.provider] ?? []).filter(
+                                id => id !== modelId,
+                              ),
+                            }))
+                          }
+                          providers={agentCatalog}
+                          models={modelOptions}
+                          available={hostReady && !generating}
+                          busy={modelBusy}
+                          notice={modelNotice}
+                          warning={modelWarning}
+                          onProvider={selectAgent}
+                          onModel={(modelId, customModel) =>
+                            updateAgent({
+                              ...agent,
+                              modelId,
+                              customModel,
+                              thinkingLevel: undefined,
+                            })
+                          }
+                          thinkingLevel={agent.thinkingLevel}
+                          onThinking={thinkingLevel => updateAgent({ ...agent, thinkingLevel })}
+                          onRefresh={() => {
+                            setModelBusy(true);
+                            setModelRefreshVersion(current => current + 1);
+                          }}
+                        />
+                      </div>
+                      <DeferredView locale={uiLocale}>
+                        <PiSettings
+                          locale={uiLocale}
+                          available={hostReady}
+                          selectedProvider={agent.provider}
+                          onSelect={selectAgent}
+                          onDirty={setUnsavedCredentials}
+                          onChanged={checkHost}
+                        />
+                      </DeferredView>
+                    </PageSection>
+                  )}
+                  {settingsSection === "storage" && (
+                    <PageSection className="grid gap-6 first:pt-2">
+                      <section data-ui="localStorage" className="grid min-w-0 gap-2">
+                        <header className="flex items-center justify-between gap-2">
+                          <h3 className="text-ui-heading font-semibold">{t("storageLocation")}</h3>
+                          <IconTooltip label={layout.openFolder}>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-8"
+                              aria-label={layout.openFolder}
+                              disabled={storageBusy || !hostReady}
+                              onClick={() => void openFolder()}
+                            >
+                              <FolderOpen className="size-4" aria-hidden="true" />
+                            </Button>
+                          </IconTooltip>
+                        </header>
+                        <div className="grid min-w-0 gap-2">
+                          <RequestFolderSelection
+                            locale={uiLocale}
+                            directory={destination.directory}
+                            defaultPath={t("defaultFolder")}
+                            disabled={storageBusy || generating || !hostReady}
+                            onChoose={() => void chooseFolder()}
+                          />
+                          {destination.directory && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="justify-self-start"
+                              onClick={() => setDestination({ kind: "local" })}
+                            >
+                              {t("useDefaultFolder")}
+                            </Button>
+                          )}
+                          <p className="text-ui-body text-muted-foreground" data-ui="hint">
+                            {t("localAlways")}
+                          </p>
+                        </div>
+                      </section>
+                      <DeferredView locale={uiLocale}>
+                        <DriveBackupSettings
+                          locale={uiLocale}
+                          backup={backup}
+                          accounts={driveAccounts}
+                          configured={driveConfigured}
+                          accountsLoading={driveAccountsLoading}
+                          accountsError={driveAccountsError}
+                          onRetryAccounts={() => void refreshDriveAccounts()}
+                          verified={driveAccessVerified}
+                          accessChecking={
+                            driveAccess?.accountId === selectedDriveId &&
+                            driveAccess?.status === "checking"
+                          }
+                          busy={storageBusy}
+                          error={driveConnectError}
+                          folderUrl={driveFolderUrl}
+                          jobs={jobs}
+                          phase={backupPhase}
+                          feedback={backupFeedback}
+                          onEnabled={enabled =>
+                            enabled
+                              ? void enableBackup()
+                              : setBackup(current => ({ ...current, enabled: false }))
+                          }
+                          onAccount={accountId => setBackup(current => ({ ...current, accountId }))}
+                          onConnect={() => void connectDrive()}
+                          onDisconnect={accountId => void disconnectDrive(accountId)}
+                          onRetryAccess={() => void enableBackup()}
+                          onReconnect={() => void connectDrive("backup", selectedDriveId)}
+                          onOpenFolder={() =>
+                            driveFolderUrl && void chrome.tabs.create({ url: driveFolderUrl })
+                          }
+                          onBackup={() => void backupExistingLessons()}
+                          onRetryFailed={() => void retryFailedBackups()}
+                        />
+                      </DeferredView>
+                    </PageSection>
+                  )}
+                  {settingsSection === "advanced" && (
+                    <PageSection>
+                      <p className="mb-4 text-ui-body">{layout.hostHelp}</p>
+                      <HostConnectionSettings
+                        locale={uiLocale}
+                        connected={installed !== null}
+                        checked={hostChecked}
+                        sdkMode={hostSdkMode}
+                        protocolVersion={hostProtocolVersion}
+                        version={hostVersion}
+                        busy={hostBusy}
+                        lastCheckedAt={hostLastCheckedAt}
+                        checkSuccess={hostCheckSuccess}
+                        error={hostStatus}
+                        onCheck={() => checkHost(true)}
+                      />
+                    </PageSection>
+                  )}
+                </main>
+              )}
+            </div>
+          </SheetContent>
+        </Sheet>
+        {basePage === "custom" && customFavoriteReader && (
+          <main
+            className="flex min-h-0 flex-1 flex-col"
+            aria-label={customFavoriteReader.document.title}
+          >
+            <DeferredView
+              locale={uiLocale}
+              onBack={backToLibrary}
+              backLabel={favoritesCopy(uiLocale).back}
+            >
+              <CustomViewer
+                key={"favorite:" + customFavoriteReader.document.id}
+                mode="favorite"
+                document={customFavoriteReaderDocument(customFavoriteReader)}
+                locale={uiLocale}
+                busy={false}
+                backLabel={favoritesCopy(uiLocale).back}
+                onBack={() => {
+                  setLibraryView("favorites");
+                  backToLibrary();
+                }}
+              />
+            </DeferredView>
+          </main>
+        )}
+        {basePage === "custom" && customDocument && !customFavoriteReader && (
+          <main className="flex min-h-0 flex-1 flex-col" aria-label={customDocument.title}>
+            <DeferredView locale={uiLocale} onBack={backToLibrary} backLabel={flow.backLibrary}>
+              <CustomViewer
+                key={customDocument.id}
+                document={customDocument}
+                locale={uiLocale}
+                busy={storageBusy || generating}
+                backLabel={flow.backLibrary}
+                onBack={backToLibrary}
+                menuActions={[
+                  { label: layout.activity, onSelect: openActivity },
+                  {
+                    label: t("settings"),
+                    onSelect: () => {
+                      setReturnPage("custom");
+                      setSettingsSection(null);
+                      setPage("settings");
+                    },
+                  },
+                ]}
+                onRename={title => customMutation("renameCustomDocument", title)}
+                onDelete={() => customMutation("deleteCustomDocument")}
+                onReuse={() => {
+                  createFlow.edit({
+                    contentMode: "custom",
+                    customPrompt: customDocument.request.prompt,
+                    customContext: customDocument.request.context,
+                    createStep: 0,
+                  });
+                  setPage("create");
+                }}
+                onRegenerate={() => {
+                  const snapshot = CustomGenerationRequestSchema.parse({
+                    ...customDocument.request,
+                    id: crypto.randomUUID(),
+                    previousDocumentId: customDocument.id,
+                    agent: {
+                      ...customDocument.request.agent,
+                      provider: customDocument.execution.provider,
+                      modelId: customDocument.execution.modelId,
+                    },
+                  });
+                  generationSession.start(snapshot, true);
+                }}
+              />
+            </DeferredView>
+          </main>
+        )}
+        <Dialog
+          open={!!draftState.pendingCaption}
+          onOpenChange={open => {
+            if (!open) subtitleDraft.resolveCaption(false);
+          }}
+        >
+          <DialogContent showCloseButton={false}>
+            <DialogHeader className="text-left">
+              <DialogTitleBar closeLabel={ux.cancel}>{ux.conflict}</DialogTitleBar>
+              <DialogDescription className="text-ui-body">
+                {ux.keepEdits} / {ux.useNew}
+              </DialogDescription>
+            </DialogHeader>
+            <Button variant="outline" onClick={() => subtitleDraft.resolveCaption(false)}>
+              {ux.keepEdits}
+            </Button>
+            <Button onClick={() => subtitleDraft.resolveCaption(true)}>{ux.useNew}</Button>
+            <Button variant="ghost" onClick={() => subtitleDraft.resolveCaption(false)}>
+              {ux.cancel}
+            </Button>
+          </DialogContent>
+        </Dialog>
+        {basePage === "lesson" && (
+          <main
+            className="flex min-h-0 flex-1 flex-col"
+            id="page-panel-lessons"
+            aria-label={
+              favoriteReader?.document.source.title ?? document?.source.title ?? t("lessonLibrary")
+            }
+          >
+            {favoriteReader ? (
+              <ContextualSceneReader
+                key={favoriteReader.document.id}
+                mode="favorite"
+                fullscreen
+                favoriteOrigin={favoriteReader.origin}
+                backLabel={favoritesCopy(uiLocale).back}
+                onBack={() => {
+                  setLibraryView("favorites");
+                  backToLibrary();
+                }}
+                document={favoriteReader.document}
+                adapter={readerAdapter}
+                locale={uiLocale}
+                repeat={repeat}
+                setRepeat={setRepeat}
+                delay={delay}
+                setDelay={setDelay}
+                sceneRepeat={sceneRepeat}
+                setSceneRepeat={setSceneRepeat}
+                sceneDelay={sceneDelay}
+                setSceneDelay={setSceneDelay}
+                playbackRate={playbackRate}
+                setPlaybackRate={setPlaybackRate}
+                onError={() =>
+                  toast.error(favoritesCopy(uiLocale).error, {
+                    id: "favorites-reader",
+                    position: "bottom-center",
+                    duration: 2500,
+                    closeButton: true,
+                  })
+                }
+                onNotice={message =>
+                  toast.info(message, {
+                    id: "favorites-reader",
+                    position: "bottom-center",
+                    duration: 2500,
+                    closeButton: true,
+                  })
+                }
+              />
+            ) : document ? (
+              <>
+                {previewInfo && (
+                  <div
+                    data-ui="generationPreview"
+                    role="status"
+                    aria-live="polite"
+                    className="border-b bg-card px-3 py-2 text-ui-body"
+                  >
+                    <div className="mx-auto flex max-w-[720px] flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-medium tabular-nums">
+                          {generationPreviewCopy[uiLocale].ready(
+                            previewInfo.readySceneIds.length,
+                            previewInfo.selectedSceneCount,
+                          )}
+                        </span>{" "}
+                        {["running", "queued"].includes(previewInfo.status)
+                          ? generationPreviewCopy[uiLocale].working
+                          : generationPreviewCopy[uiLocale].unfinished}
+                        <p className="m-0">{generationPreviewCopy[uiLocale].readOnly}</p>
+                      </div>
+                      <Button variant="ghost" size="sm" onClick={openActivity}>
+                        {generationPreviewCopy[uiLocale].activity}
                       </Button>
                     </div>
-                  </Alert>
-                )}
-                <p className="mt-[10px] min-w-0 max-w-full rounded-[var(--radius)] border border-[color-mix(in_oklch,var(--primary)_35%,var(--border))] bg-[color-mix(in_oklch,var(--primary)_8%,var(--card))] p-[10px] text-xs text-foreground wrap-anywhere mt-[5px] mb-[14px]">
-                  {t("lessonContentSummary", {
-                    scenes: profile.sceneCount,
-                    examples: profile.contextualExampleCount ?? 2,
-                  })}
-                </p>
-                <GenerationService
-                  locale={uiLocale}
-                  selected={generationAgent}
-                  defaultAgent={agent}
-                  providers={agentCatalog}
-                  available={hostReady}
-                  modelPreferences={agentModelPreferences}
-                  disabled={checking}
-                  onChange={setTemporaryAgent}
-                  onReady={setGenerationServiceReady}
-                  onConfigure={() => {
-                    setReturnPage("create");
-                    setSettingsSection("ai");
-                    setPage("settings");
-                  }}
-                />
-                <Button
-                  className="h-auto min-h-9 w-full px-3 py-2 text-center text-xs font-semibold leading-[1.4] whitespace-normal wrap-anywhere"
-                  onClick={startGeneration}
-                  disabled={
-                    !hostReady ||
-                    !generationServiceReady ||
-                    checking ||
-                    subtitleBusy ||
-                    !isPiProviderId(generationAgent.provider) ||
-                    installed?.[generationAgent.provider] !== true ||
-                    !captionsReady ||
-                    !cues.length ||
-                    !title.trim()
-                  }
-                >
-                  {(generating || checking) && (
-                    <span
-                      className="inline-block size-[14px] shrink-0 animate-spin rounded-full border-2 border-current border-r-transparent motion-reduce:animate-none"
-                      aria-hidden="true"
-                    />
-                  )}
-                  {checking ? t("checkingExistingShort") : t("create")}
-                </Button>
-              </PageSection>
-            </>
-          )}
-        </main>
-      )}
-
-      <main
-        id={page === "lesson" ? undefined : "page-panel-lessons"}
-        aria-labelledby="page-nav-lessons"
-        hidden={page !== "lessons"}
-      >
-        {jobs
-          .filter(job => ["running", "queued", "waiting", "failed"].includes(job.status))
-          .sort(
-            (a, b) =>
-              Number(["running", "queued"].includes(b.status)) -
-              Number(["running", "queued"].includes(a.status)),
-          )
-          .slice(0, 1)
-          .map(job => (
-            <GenerationStatus
-              key={job.id}
-              compact
-              locale={uiLocale}
-              job={job}
-              title={job.sourceTitle}
-              progress=""
-              notificationsEnabled={analysisNotificationsEnabled}
-              onLibrary={() => setPage("lessons")}
-              onActivity={() => {
-                setReturnPage("lessons");
-                setPage("activity");
-                loadJobs();
-              }}
-              onResume={
-                hostReady &&
-                !generating &&
-                agentCatalog.some(provider => provider.id === job.provider && provider.installed)
-                  ? () => runGeneration({ type: "resume", jobId: job.id })
-                  : undefined
-              }
-            />
-          ))}
-        <VideoLibrary
-          localLessons={localLessons}
-          cloudLessons={cloudLessons}
-          driveAccounts={driveAccounts}
-          driveConfigured={driveConfigured}
-          lessonsBusy={lessonsBusy}
-          catalogError={catalogError}
-          restoreBusy={restoreBusy}
-          generating={generating}
-          storageBusy={storageBusy}
-          uiLocale={uiLocale}
-          t={t}
-          onRefresh={loadLessons}
-          onConnectDrive={connectDrive}
-          onOpen={openSavedDocument}
-          onRestore={restoreLesson}
-        />
-      </main>
-
-      {page === "activity" && (
-        <main id="page-panel-activity" aria-labelledby="activity-title">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="mb-2 justify-start rounded-sm px-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
-            onClick={() => setPage(returnPage)}
-          >
-            <ArrowLeft className="size-4" aria-hidden="true" />
-            {layout.back}
-          </Button>
-          <h1 id="activity-title" className="text-sm font-semibold">
-            {layout.activity}
-          </h1>
-          <TaskHistory
-            jobs={jobs}
-            loadingJobs={loadingJobs}
-            hostReady={hostReady}
-            generating={generating}
-            storageBusy={storageBusy}
-            agentCatalog={agentCatalog}
-            locale={uiLocale}
-            onConfigure={() => {
-              setSettingsSection("ai");
-              setPage("settings");
-            }}
-            t={t}
-            onRefresh={loadJobs}
-            onResume={jobId => runGeneration({ type: "resume", jobId })}
-            onOpen={openSavedDocument}
-            onRetryPublication={retryPublication}
-            onRetryBackup={retryBackup}
-            onListEnded={listEndedJobs}
-            onDeleteRecords={deleteJobRecords}
-          />
-        </main>
-      )}
-
-      {page === "settings" && (
-        <main id="page-panel-settings" aria-label={t("settings")}>
-          {settingsSection ? (
-            (settingsSection !== "ai" || !providerDetail) && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="mb-1 justify-start rounded-sm px-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
-                onClick={() => setSettingsSection(null)}
-              >
-                <ArrowLeft className="size-4" aria-hidden="true" />
-                {layout.back}
-              </Button>
-            )
-          ) : (
-            <PageSection>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="mb-2 justify-start rounded-sm px-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
-                onClick={() => setPage(returnPage)}
-              >
-                <ArrowLeft className="size-4" aria-hidden="true" />
-                {layout.back}
-              </Button>
-              <h1 className="text-sm font-semibold">{t("settings")}</h1>
-              <nav aria-label={t("settings")} className="mt-2 grid divide-y divide-border">
-                {(["general", "ai", "storage", "advanced"] as const).map(section => (
-                  <Button
-                    key={section}
-                    variant="ghost"
-                    className="h-auto min-h-12 justify-between rounded-none px-1 py-2.5 text-left"
-                    onClick={() => setSettingsSection(section)}
-                  >
-                    <span className="min-w-0">
-                      <span className="block text-xs font-semibold">{layout[section]}</span>
-                      <span className="mt-0.5 block whitespace-normal text-[11px] text-muted-foreground">
-                        {section === "ai" && agent.provider
-                          ? agentDisplayName(
-                              agent.provider,
-                              agentCatalog.find(provider => provider.id === agent.provider)?.label,
-                            ) + (agent.modelId ? " · " + agent.modelId : "")
-                          : section === "storage"
-                            ? backup.enabled
-                              ? layout.storageHint
-                              : t("localCopy")
-                            : layout[(section + "Hint") as "generalHint"]}
-                      </span>
-                    </span>
-                    <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
-                  </Button>
-                ))}
-              </nav>
-            </PageSection>
-          )}
-
-          {settingsSection === "general" && (
-            <PageSection>
-              <h2>{layout.general}</h2>
-              <div className="my-3 min-w-0 [&_[data-slot=select-trigger]]:min-w-0 [&_[data-slot=select-trigger]]:w-full">
-                <div className="relative mb-[6px] flex min-w-0 items-center gap-2">
-                  <label
-                    className="m-0 min-w-0 text-xs font-semibold leading-5"
-                    htmlFor="ui-language-select"
-                  >
-                    {t("uiLanguage")}
-                  </label>
-                </div>
-                <Select
-                  value={localePreference}
-                  onValueChange={next => {
-                    if (isLocalePreference(next)) setLocalePreference(next);
-                  }}
-                >
-                  <SelectTrigger
-                    id="ui-language-select"
-                    aria-label={t("uiLanguage")}
-                    aria-describedby="ui-language-hint"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="auto">
-                      {t("browserLanguage")} · {nativeLanguageName(browserLocale)}
-                    </SelectItem>
-                    <SelectItem value="en">{nativeLanguageName("en")}</SelectItem>
-                    <SelectItem value="zh-TW">{nativeLanguageName("zh-TW")}</SelectItem>
-                    <SelectItem value="zh-CN">{nativeLanguageName("zh-CN")}</SelectItem>
-                    <SelectItem value="ja">{nativeLanguageName("ja")}</SelectItem>
-                    <SelectItem value="ko">{nativeLanguageName("ko")}</SelectItem>
-                  </SelectContent>
-                </Select>
-                <p id="ui-language-hint" className="mt-2 text-sm text-muted-foreground">
-                  {t("uiLanguageHint")}
-                </p>
-              </div>
-              <div className="my-3 min-w-0 [&_[data-slot=select-trigger]]:min-w-0 [&_[data-slot=select-trigger]]:w-full">
-                <div className="relative mb-[6px] flex min-w-0 items-center gap-2">
-                  <label
-                    className="m-0 min-w-0 text-xs font-semibold leading-5"
-                    htmlFor="appearance-select"
-                  >
-                    {t("appearance")}
-                  </label>
-                </div>
-                <Select
-                  value={themePreference}
-                  onValueChange={next => {
-                    if (isThemePreference(next)) setThemePreference(next);
-                  }}
-                >
-                  <SelectTrigger id="appearance-select" aria-label={t("appearance")}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="system">{t("themeSystem")}</SelectItem>
-                    <SelectItem value="light">{t("themeLight")}</SelectItem>
-                    <SelectItem value="dark">{t("themeDark")}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <NotificationSettings
-                locale={uiLocale}
-                completed={analysisNotificationsEnabled}
-                attention={attentionNotificationsEnabled}
-                onCompleted={setAnalysisNotificationsEnabled}
-                onAttention={setAttentionNotificationsEnabled}
-              />
-            </PageSection>
-          )}
-          {settingsSection === "ai" && (
-            <PageSection>
-              <div hidden={providerDetail}>
-                <h2 id="agent-settings-heading" tabIndex={-1}>
-                  {piCopy[uiLocale].title}
-                </h2>
-                <p
-                  className="my-[7px_12px] text-xs leading-[1.55] text-muted-foreground"
-                  data-ui="hint"
-                >
-                  {piCopy[uiLocale].hint}
-                </p>
-                <AiModelSelection
-                  locale={uiLocale}
-                  id="settings"
-                  provider={agent.provider}
-                  modelId={agent.modelId}
-                  providers={agentCatalog}
-                  models={modelOptions}
-                  available={hostReady && !generating}
-                  busy={modelBusy}
-                  notice={modelNotice}
-                  onProvider={selectAgent}
-                  onModel={modelId => updateAgent({ ...agent, modelId, thinkingLevel: undefined })}
-                  thinkingLevel={agent.thinkingLevel}
-                  onThinking={thinkingLevel => updateAgent({ ...agent, thinkingLevel })}
-                  onRefresh={() => {
-                    setModelBusy(true);
-                    setModelRefreshVersion(current => current + 1);
-                  }}
-                />
-              </div>
-              <PiSettings
-                onDetailChange={setProviderDetail}
-                locale={uiLocale}
-                available={hostReady}
-                selectedProvider={agent.provider}
-                onSelect={selectAgent}
-                onChanged={checkHost}
-              />
-            </PageSection>
-          )}
-          {settingsSection === "storage" && (
-            <PageSection>
-              <h2>{layout.storage}</h2>
-              <label className="my-3 grid gap-[6px] text-xs font-semibold">
-                {t("storageLocation")}
-              </label>
-              <p
-                className="my-[7px_12px] text-xs leading-[1.55] text-muted-foreground"
-                data-ui="hint"
-              >
-                {t("currentFolder", {
-                  path:
-                    destination.kind === "local"
-                      ? (destination.directory ?? t("defaultFolder"))
-                      : t("defaultFolder"),
-                })}
-              </p>
-              <div
-                className="mt-2 flex flex-wrap items-center gap-2 [&>*]:min-w-0 [&>*]:max-w-full"
-                data-ui="actions"
-              >
-                <Button
-                  variant="outline"
-                  disabled={storageBusy || generating}
-                  onClick={() => void chooseFolder()}
-                >
-                  {t("chooseFolder")}
-                </Button>
-                {destination.kind === "local" && destination.directory && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setDestination({ kind: "local" })}
-                  >
-                    {t("useDefaultFolder")}
-                  </Button>
-                )}
-              </div>
-              <p
-                className="my-[7px_12px] text-xs leading-[1.55] text-muted-foreground"
-                data-ui="hint"
-              >
-                {t("localAlways")}
-              </p>
-              <h3 className="mt-5 border-t border-border pt-4 text-sm font-semibold">
-                Google Drive
-              </h3>
-              <div className="my-[12px_4px] flex items-center justify-between gap-3">
-                <div className="min-w-0 flex-1 text-[13px] [&_[data-ui=hint]]:mt-1 [&_[data-ui=hint]]:mb-0">
-                  <strong>{t("autoBackup")}</strong>
-                  <p
-                    className="my-[7px_12px] text-xs leading-[1.55] text-muted-foreground"
-                    data-ui="hint"
-                  >
-                    {t("backupHint")}
-                  </p>
-                </div>
-                <Switch
-                  checked={backup.enabled}
-                  aria-label={t("autoBackup")}
-                  disabled={storageBusy}
-                  onCheckedChange={enabled =>
-                    enabled
-                      ? void enableBackup()
-                      : setBackup(current => ({ ...current, enabled: false }))
-                  }
-                />
-              </div>
-              {backup.enabled && driveAccessVerified && (
-                <div className="flex items-center justify-between gap-2 [&_[data-ui=hint]]:my-[3px] [&_[data-ui=hint]]:min-w-0 [&_[data-ui=hint]]:wrap-anywhere">
-                  <span
-                    className="my-[7px_12px] text-xs leading-[1.55] text-muted-foreground"
-                    data-ui="hint"
-                  >
-                    {t("backupConnected", {
-                      email:
-                        driveAccounts.find(account => account.id === backup.accountId)?.email ??
-                        t("backupUnknownAccount"),
-                    })}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setSettingsSection("storage");
-                      setPage("settings");
-                    }}
-                  >
-                    {t("manageDrive")}
-                  </Button>
-                </div>
-              )}
-              {!backup.enabled && !driveAccounts.length && driveConfigured && (
-                <p
-                  className="my-[7px_12px] text-xs leading-[1.55] text-muted-foreground"
-                  data-ui="hint"
-                >
-                  {t("backupConnectToEnable")}
-                </p>
-              )}
-              {driveConnectError && (
-                <p className="my-[5px] text-[11px] text-destructive wrap-anywhere" role="status">
-                  {driveConnectError}
-                </p>
-              )}
-              {backupStatus && (
-                <p
-                  className="my-[7px_12px] text-xs leading-[1.55] text-muted-foreground"
-                  data-ui="hint"
-                  role="status"
-                >
-                  {backupStatus}
-                </p>
-              )}
-              <p
-                className="my-[7px_12px] text-xs leading-[1.55] text-muted-foreground"
-                data-ui="hint"
-              >
-                {t("driveOauthHelp")}
-              </p>
-              {!driveConfigured && (
-                <p className="my-3 min-w-0 max-w-full rounded-[var(--radius)] border border-dashed border-border bg-muted p-3 text-xs leading-[1.6] text-muted-foreground wrap-anywhere">
-                  {t("oauthFirst")}
-                </p>
-              )}
-              {driveAccounts.length === 1 && (
-                <div className="my-3 flex min-w-0 items-center justify-between gap-2 rounded-[var(--radius)] border border-border px-[11px] py-[10px] [&>div]:min-w-0 [&_strong]:block [&_strong]:text-xs [&_strong]:wrap-anywhere [&_[data-ui=hint]]:mt-[2px] [&_[data-ui=hint]]:mb-0 [&_[data-ui=hint]]:block">
-                  <div>
-                    <strong>{driveAccounts[0].email}</strong>
-                    <span
-                      className="my-[7px_12px] text-xs leading-[1.55] text-muted-foreground"
-                      data-ui="hint"
-                    >
-                      {t("backupAccount")}
-                    </span>
                   </div>
-                  <Badge>{t("driveConnectedStatus")}</Badge>
-                </div>
-              )}
-              {driveAccounts.length > 1 && (
-                <label className="my-3 grid gap-[6px] text-xs font-semibold">
-                  {t("backupAccount")}
-                  <SelectField
-                    ariaLabel={t("backupAccount")}
-                    value={backup.accountId ?? driveAccounts[0].id}
-                    onValueChange={accountId => setBackup(current => ({ ...current, accountId }))}
-                    options={driveAccounts.map(account => ({
-                      value: account.id,
-                      label: account.email,
-                    }))}
-                  />
-                </label>
-              )}
-              {selectedDriveId && (
-                <p
-                  className="my-[7px_12px] text-xs leading-[1.55] text-muted-foreground"
-                  data-ui="hint"
-                  role="status"
-                >
-                  {driveAccess?.accountId === selectedDriveId && driveAccess.status === "checking"
-                    ? t("driveAccessChecking")
-                    : driveAccessVerified
-                      ? t("driveAccessVerified")
-                      : t("driveAccessNotVerified")}
-                </p>
-              )}
-              <div
-                className="mt-2 flex flex-wrap items-center gap-2 [&>*]:min-w-0 [&>*]:max-w-full"
-                data-ui="actions"
-              >
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={storageBusy || !driveConfigured}
-                  onClick={() => void connectDrive()}
-                >
-                  {driveAccounts.length ? t("connectAnother") : t("connectGoogle")}
-                </Button>
-                {selectedDriveId && !driveAccessVerified && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={storageBusy || driveAccess?.status === "checking"}
-                    onClick={() => void enableBackup()}
-                  >
-                    {t("retryDriveAccess")}
-                  </Button>
                 )}
-              </div>
-              {driveAccounts.length > 0 && (
-                <Disclosure
-                  className="my-2 min-w-0"
-                  data-ui="driveAccountsAdvanced"
-                  title={
-                    <>
-                      {t("manageDrive")} · {driveAccounts.length}
-                    </>
+                <ContextualSceneReader
+                  key={document.id}
+                  fullscreen
+                  backLabel={flow.backLibrary}
+                  onBack={backToLibrary}
+                  menuActions={[
+                    { label: layout.activity, onSelect: openActivity },
+                    {
+                      label: t("settings"),
+                      onSelect: () => {
+                        setReturnPage("lesson");
+                        setSettingsSection(null);
+                        setPage("settings");
+                      },
+                    },
+                  ]}
+                  document={document}
+                  favoriteControl={previewInfo ? () => null : undefined}
+                  adapter={readerAdapter}
+                  locale={uiLocale}
+                  repeat={repeat}
+                  setRepeat={setRepeat}
+                  delay={delay}
+                  setDelay={setDelay}
+                  sceneRepeat={sceneRepeat}
+                  setSceneRepeat={setSceneRepeat}
+                  sceneDelay={sceneDelay}
+                  setSceneDelay={setSceneDelay}
+                  playbackRate={playbackRate}
+                  setPlaybackRate={setPlaybackRate}
+                  onError={setError}
+                  onNotice={setNotice}
+                  onSaveRange={
+                    previewInfo
+                      ? undefined
+                      : (cueId, range) => saveDocumentPlaybackRange(document.id, cueId, range)
                   }
-                >
-                  <div className="mt-[10px] grid gap-[5px]">
-                    {driveAccounts.map(account => (
-                      <div
-                        className="flex min-w-0 items-center justify-between gap-2 py-[5px] not-first:border-t not-first:border-border [&_span]:min-w-0 [&_span]:text-xs [&_span]:wrap-anywhere"
-                        key={account.id}
-                      >
-                        <span title={account.email}>{account.email}</span>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={storageBusy}
-                          onClick={() => void disconnectDrive(account.id)}
-                        >
-                          {t("disconnectGoogle")}
-                        </Button>
-                      </div>
-                    ))}
-                  </div>
-                </Disclosure>
-              )}
-              {driveAccounts.length > 0 && (
-                <section className="mt-[14px] grid justify-items-start gap-1 border-t border-border pt-3 [&_strong]:text-xs [&_[data-ui=hint]]:mt-0 [&_[data-ui=hint]]:mb-[5px]">
-                  <strong>{t("backupExisting")}</strong>
-                  <p
-                    className="my-[7px_12px] text-xs leading-[1.55] text-muted-foreground"
-                    data-ui="hint"
-                  >
-                    {t("backupExistingHint")}
-                  </p>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={storageBusy || !driveAccounts.length}
-                    onClick={() => void backupExistingLessons()}
-                  >
-                    {t("backupExisting")}
-                  </Button>
-                </section>
-              )}
-              {driveConnectError && (
-                <p className="my-[5px] text-[11px] text-destructive wrap-anywhere" role="status">
-                  {driveConnectError}
-                </p>
-              )}
-              {backupStatus && (
-                <p
-                  className="my-[7px_12px] text-xs leading-[1.55] text-muted-foreground"
-                  data-ui="hint"
-                  role="status"
-                >
-                  {backupStatus}
-                </p>
-              )}
-            </PageSection>
-          )}
-          {settingsSection === "advanced" && (
-            <PageSection>
-              <h2>{layout.advanced}</h2>
-              <p className="my-3 text-xs text-muted-foreground">{layout.hostHelp}</p>
-              <HostConnectionSettings
-                locale={uiLocale}
-                connected={installed !== null}
-                checked={hostChecked}
-                sdkMode={hostSdkMode}
-                protocolVersion={hostProtocolVersion}
-                version={hostVersion}
-                busy={hostBusy}
-                lastCheckedAt={hostLastCheckedAt}
-                error={hostStatus}
-                onCheck={() => checkHost(true)}
-              />
-            </PageSection>
-          )}
-        </main>
-      )}
-
-      {page === "lesson" && (
-        <main
-          className="flex min-h-0 flex-1 flex-col"
-          id="page-panel-lessons"
-          aria-labelledby="page-nav-lessons"
-        >
-          <Button variant="ghost" size="sm" className="mb-2" onClick={() => setPage("lessons")}>
-            {t("lessonLibrary")}
-          </Button>
-          {document ? (
-            <ContextualSceneReader
-              key={document.id}
-              document={document}
-              adapter={readerAdapter}
-              locale={uiLocale}
-              repeat={repeat}
-              setRepeat={setRepeat}
-              delay={delay}
-              setDelay={setDelay}
-              sceneRepeat={sceneRepeat}
-              setSceneRepeat={setSceneRepeat}
-              sceneDelay={sceneDelay}
-              setSceneDelay={setSceneDelay}
-              playbackRate={playbackRate}
-              setPlaybackRate={setPlaybackRate}
-              onError={setError}
-              onNotice={setNotice}
-              onSaveRange={(cueId, range) => saveDocumentPlaybackRange(document.id, cueId, range)}
-              onSaveSceneRange={(sceneId, range) =>
-                saveDocumentScenePlaybackRange(document.id, sceneId, range)
-              }
-            />
-          ) : (
-            <AppPanel>
-              <h2>{t("emptyHeading")}</h2>
-              <Button variant="outline" onClick={() => setPage("lessons")}>
-                {t("lessonLibrary")}
-              </Button>
-            </AppPanel>
-          )}
-        </main>
-      )}
+                  onSaveSceneRange={
+                    previewInfo
+                      ? undefined
+                      : (sceneId, range) =>
+                          saveDocumentScenePlaybackRange(document.id, sceneId, range)
+                  }
+                />
+              </>
+            ) : (
+              <AppPanel>
+                <h2>{t("emptyHeading")}</h2>
+                <Button variant="outline" onClick={() => setPage("lessons")}>
+                  {t("lessonLibrary")}
+                </Button>
+              </AppPanel>
+            )}
+          </main>
+        )}
+      </div>
     </div>
   );
 }

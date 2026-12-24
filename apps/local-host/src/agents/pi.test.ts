@@ -1,3 +1,4 @@
+import { createTestPiRuntime as createPiRuntime } from "./credentials-test-support";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -7,13 +8,21 @@ import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {
   fauxProvider,
   fauxAssistantMessage,
+  createAssistantMessageEventStream,
   type Credential,
   type CredentialStore,
 } from "@earendil-works/pi-ai";
-import { generatePi, lessonResources, piProviders, piDeviceId, piModels } from "./pi";
+import {
+  generatePi,
+  generatePiText,
+  lessonResources,
+  piProviders,
+  piDeviceId,
+  piModels,
+} from "./pi";
 
 test("isolated SDK generates JSON with no tools, global resources or cross-stage history", async () => {
-  const root = await mkdtemp(join(tmpdir(), "immersive-pi-"));
+  const root = await mkdtemp(join(tmpdir(), "contextual-pi-"));
   try {
     const data = new Map<string, Credential>([
       ["openai", { type: "api_key", key: "test-not-a-real-key" }],
@@ -57,6 +66,19 @@ test("isolated SDK generates JSON with no tools, global resources or cross-stage
         return fauxAssistantMessage('{"stage":"second"}');
       },
       fauxAssistantMessage('{"partial":', { stopReason: "length" }),
+      (context, options) => {
+        assert.match(
+          JSON.stringify(context.messages.find(message => message.role === "system")),
+          /Markdown document/,
+        );
+        assert.doesNotMatch(
+          JSON.stringify(context.messages.find(message => message.role === "system")),
+          /requested JSON object/,
+        );
+        assert.equal(context.messages.filter(message => message.role === "user").length, 1);
+        assert.equal(options?.maxTokens, 512);
+        return fauxAssistantMessage("# Markdown\n\nContent");
+      },
     ]);
     runtime.registerNativeProvider({
       ...fake.provider,
@@ -69,7 +91,13 @@ test("isolated SDK generates JSON with no tools, global resources or cross-stage
       ["test-model"],
     );
     const settings = { provider: "openai", modelId: "test-model", thinkingLevel: "high" as const };
-    const options = { root, runtime };
+    const activity: (import("@contextual/core").GenerationActivity | null)[] = [];
+    const options = {
+      root,
+      runtime,
+      onActivity: (value: import("@contextual/core").GenerationActivity | null) =>
+        activity.push(value),
+    };
     assert.deepEqual(
       await generatePi(settings, "First stage", new AbortController().signal, options),
       { stage: "first" },
@@ -78,6 +106,9 @@ test("isolated SDK generates JSON with no tools, global resources or cross-stage
       await generatePi(settings, "Second stage", new AbortController().signal, options),
       { stage: "second" },
     );
+    assert.ok(activity.some(value => value?.state === "waiting"));
+    assert.ok(activity.some(value => value?.state === "writing"));
+    assert.equal(activity.at(-1), null);
     await assert.rejects(
       generatePi(settings, "Truncated", new AbortController().signal, options),
       /did not finish/,
@@ -85,13 +116,129 @@ test("isolated SDK generates JSON with no tools, global resources or cross-stage
     const aborted = new AbortController();
     aborted.abort();
     await assert.rejects(generatePi(settings, "Stopped", aborted.signal, options));
-    assert.equal(fake.state.callCount, 3);
+    const markdown = await generatePiText(
+      settings,
+      "Custom document",
+      new AbortController().signal,
+      { ...options, format: "markdown", maxOutputTokens: 512 },
+    );
+    assert.equal(markdown.text, "# Markdown\n\nContent");
+    assert.equal(markdown.call.modelId, "test-model");
+    assert.equal(markdown.call.outputTokenBudget, 512);
+    assert.equal(markdown.call.stopReason, "stop");
+    assert.ok(markdown.call.durationMs! >= 0);
+    assert.ok(markdown.call.usage?.output);
+    assert.ok(
+      markdown.call.usage.cacheWrite,
+      "the SDK faux provider reports prompt tokens as cache writes for a fresh session",
+    );
+    assert.equal(markdown.call.usage.input, undefined);
+    assert.equal(
+      markdown.call.usage.cacheRead,
+      undefined,
+      "unreported cache use is not shown as actual zero",
+    );
+    assert.equal(fake.state.callCount, 4);
+    fake.setResponses([
+      (_context, providerOptions) => {
+        assert.equal(providerOptions?.reasoning, "medium");
+        assert.equal(
+          providerOptions?.maxTokens,
+          16384,
+          "the provider request still respects this model's capacity",
+        );
+        return fauxAssistantMessage('{"automatic":true}');
+      },
+    ]);
+    const automatic = await generatePiText(
+      { ...settings, thinkingLevel: undefined },
+      "Automatic intensity",
+      new AbortController().signal,
+      { ...options, maxOutputTokens: 32768 },
+    );
+    assert.equal(automatic.call.effectiveThinkingLevel, "medium");
+    fake.setResponses([
+      fauxAssistantMessage('{"partial":', { stopReason: "length" }),
+      fauxAssistantMessage(""),
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: "Injected paid failure" }),
+    ]);
+    const calls: unknown[] = [];
+    const v6Options = {
+      ...options,
+      allowIncomplete: true,
+      onCall: (call: unknown) => {
+        calls.push(call);
+      },
+    };
+    const truncated = await generatePiText(
+      settings,
+      "V6 truncated",
+      new AbortController().signal,
+      v6Options,
+    );
+    assert.equal(truncated.incomplete, true);
+    assert.equal(truncated.call.stopReason, "length");
+    assert.equal(calls.length, 1);
+    const empty = await generatePiText(
+      settings,
+      "V6 empty",
+      new AbortController().signal,
+      v6Options,
+    );
+    assert.equal(empty.text, "");
+    assert.equal(calls.length, 2);
+    await assert.rejects(
+      generatePiText(settings, "V6 failed", new AbortController().signal, v6Options),
+      /Injected paid failure/,
+    );
+    assert.equal(calls.length, 3, "usage callbacks run before incomplete/empty/error validation");
     const loader = lessonResources();
     assert.deepEqual(loader.getAgentsFiles().agentsFiles, []);
     assert.deepEqual(loader.getSkills().skills, []);
     assert.deepEqual(loader.getExtensions().extensions, []);
     const providers = await piProviders(runtime);
     assert.equal(providers.find(p => p.id === "openai")?.connected, true);
+    fake.setResponses([fauxAssistantMessage("# Recovered")]);
+    let rejected = false;
+    runtime.registerNativeProvider({
+      ...fake.provider,
+      filterModels: models => models.filter(model => model.id === "test-model"),
+      streamSimple(model, context, streamOptions) {
+        if (rejected) return fake.provider.streamSimple(model, context, streamOptions);
+        rejected = true;
+        const stream = createAssistantMessageEventStream();
+        const error = {
+          ...fauxAssistantMessage("", {
+            stopReason: "error",
+            errorMessage: "HTTP 503 temporarily unavailable",
+          }),
+          provider: "openai",
+          model: "test-model",
+          api: fake.api,
+        };
+        queueMicrotask(() => {
+          stream.push({ type: "error", reason: "error", error });
+          stream.end(error);
+        });
+        return stream;
+      },
+    });
+    const retries: number[] = [];
+    const recovered = await generatePiText(
+      settings,
+      "Retry rejected stage",
+      new AbortController().signal,
+      {
+        ...options,
+        format: "markdown",
+        onRetry: notice => {
+          retries.push(notice.attempt);
+        },
+      },
+    );
+    assert.equal(recovered.text, "# Recovered");
+    assert.deepEqual(retries, [1]);
+    assert.equal(recovered.call.retries?.length, 1);
     await runtime.logout("openai");
     await assert.rejects(
       generatePi(settings, "Logged out", new AbortController().signal, options),
@@ -103,7 +250,7 @@ test("isolated SDK generates JSON with no tools, global resources or cross-stage
 });
 
 test("SDK OAuth loads and can be cancelled before exchanging any credential", async () => {
-  const root = await mkdtemp(join(tmpdir(), "immersive-pi-oauth-"));
+  const root = await mkdtemp(join(tmpdir(), "contextual-pi-oauth-"));
   try {
     const runtime = await ModelRuntime.create({
       authPath: join(root, "auth.json"),
@@ -142,9 +289,8 @@ test("SDK OAuth loads and can be cancelled before exchanging any credential", as
 });
 
 test("Antigravity is registered offline with OAuth, models and product-owned credentials", async () => {
-  const { createPiRuntime } = await import("./pi");
   const { readFile, readdir } = await import("node:fs/promises");
-  const root = await mkdtemp(join(tmpdir(), "immersive-antigravity-"));
+  const root = await mkdtemp(join(tmpdir(), "contextual-antigravity-"));
   const previousDirectory = process.env.PI_CODING_AGENT_DIR;
   try {
     const runtime = await createPiRuntime(root);
@@ -197,8 +343,7 @@ test("Antigravity is registered offline with OAuth, models and product-owned cre
     await runtime.logout("antigravity");
     assert.deepEqual(await runtime.listCredentials(), []);
     assert.equal((await readdir(root)).includes("antigravity-accounts.json"), false);
-    const saved = JSON.parse(await readFile(join(root, "auth.json"), "utf8"));
-    assert.equal("antigravity" in saved, false);
+    await assert.rejects(readFile(join(root, "auth.json")), { code: "ENOENT" });
   } finally {
     if (previousDirectory === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previousDirectory;
@@ -207,9 +352,8 @@ test("Antigravity is registered offline with OAuth, models and product-owned cre
 });
 
 test("Antigravity streams a lesson through the real SDK provider without tools or external requests", async () => {
-  const { createPiRuntime } = await import("./pi");
   const { writeFile } = await import("node:fs/promises");
-  const root = await mkdtemp(join(tmpdir(), "immersive-antigravity-stream-"));
+  const root = await mkdtemp(join(tmpdir(), "contextual-antigravity-stream-"));
   const previousFetch = globalThis.fetch;
   const previousDirectory = process.env.PI_CODING_AGENT_DIR;
   const requests: Record<string, any>[] = [];
@@ -277,10 +421,9 @@ test("Antigravity streams a lesson through the real SDK provider without tools o
   }
 });
 
-test("Antigravity model refresh reports network errors and retains the offline catalog", async () => {
-  const { createPiRuntime, piModels } = await import("./pi");
+test("Antigravity model refresh warns and retains authenticated SDK candidates on network failure", async () => {
   const { writeFile } = await import("node:fs/promises");
-  const root = await mkdtemp(join(tmpdir(), "immersive-antigravity-models-"));
+  const root = await mkdtemp(join(tmpdir(), "contextual-antigravity-models-"));
   const previousFetch = globalThis.fetch;
   const previousDirectory = process.env.PI_CODING_AGENT_DIR;
   try {
@@ -305,10 +448,13 @@ test("Antigravity model refresh reports network errors and retains the offline c
       requests++;
       return new Response("Synthetic catalog unavailable", { status: 503 });
     };
-    await assert.rejects(
-      piModels({ provider: "antigravity", modelId: "" }, runtime),
-      /fetchAvailableModels|503/,
+    const listed = await piModels({ provider: "antigravity", modelId: "" }, runtime);
+    assert.match(listed.warning!, /fetchAvailableModels|503/);
+    assert.deepEqual(
+      listed.models.map(model => model.id),
+      before,
     );
+    assert.ok(listed.models.every(model => !("disabled" in model)));
     assert.ok(requests > 0);
     assert.deepEqual(
       runtime.getModels("antigravity").map(model => model.id),
@@ -320,4 +466,24 @@ test("Antigravity model refresh reports network errors and retains the offline c
     else process.env.PI_CODING_AGENT_DIR = previousDirectory;
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("runtime cache coalesces initialization, isolates roots and evicts rejected initialization", async () => {
+  const { runtimeCache } = await import("./pi");
+  let creates = 0;
+  let fail = true;
+  const get = runtimeCache(async root => {
+    creates++;
+    await new Promise(resolve => setTimeout(resolve, 5));
+    if (fail && root.endsWith("/failed")) throw new Error("init failed");
+    return { root };
+  });
+  const [a, b] = await Promise.all([get("/tmp/shared"), get("/tmp/shared/../shared")]);
+  assert.equal(a, b);
+  assert.equal(creates, 1);
+  assert.notEqual(a, await get("/tmp/other"));
+  await assert.rejects(get("/tmp/failed"), /init failed/);
+  fail = false;
+  assert.equal((await get("/tmp/failed")).root, "/tmp/failed");
+  assert.equal(creates, 4);
 });

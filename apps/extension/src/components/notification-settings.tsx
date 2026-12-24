@@ -68,10 +68,10 @@ export function NotificationSettings({
   }
   return (
     <section
-      className="mt-5 grid gap-3 border-t border-border pt-4"
+      className="grid min-w-0 gap-3 border-t border-border pt-4"
       aria-labelledby="notification-heading"
     >
-      <h3 id="notification-heading" className="text-sm font-semibold">
+      <h3 id="notification-heading" className="text-ui-heading font-semibold">
         {ui.notifications}
       </h3>
       {[
@@ -95,7 +95,10 @@ export function NotificationSettings({
             <label htmlFor={item.id} className="text-xs font-semibold">
               {item.label}
             </label>
-            <p id={item.id + "-hint"} className="mt-1 text-xs text-muted-foreground">
+            <p
+              id={item.id + "-hint"}
+              className="mt-1 text-ui-label leading-relaxed text-muted-foreground"
+            >
               {item.hint}
             </p>
           </div>
@@ -108,22 +111,31 @@ export function NotificationSettings({
         </div>
       ))}
       {(completed || attention) && permission !== "granted" && (
-        <p role="status" className="text-xs text-destructive">
+        <p role="status" className="text-ui-body text-destructive">
           {permission === "denied" ? ui.denied : ui.permissionUnknown}
         </p>
       )}
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" disabled={busy} aria-busy={busy} onClick={() => void test()}>
-          {ui.test}
+          <span className="inline-grid">
+            <span className="invisible col-start-1 row-start-1" aria-hidden="true">
+              {ui.test}
+            </span>
+            <span className="col-start-1 row-start-1" aria-live="polite" aria-atomic="true">
+              {busy ? ui.testSending : status?.success ? ui.testSent : ui.test}
+            </span>
+          </span>
         </Button>
         <Button variant="ghost" onClick={() => setHelp(value => !value)} aria-expanded={help}>
           {ui.help}
         </Button>
       </div>
-      {help && <p className="text-xs leading-relaxed text-muted-foreground">{ui.permissionHelp}</p>}
-      <p role="status" className="min-h-4 text-xs text-muted-foreground">
-        {status?.message}
-      </p>
+      {help && <p className="text-ui-body text-muted-foreground">{ui.permissionHelp}</p>}
+      {status && !status.success && (
+        <p role="status" className="text-ui-body text-destructive">
+          {status.message}
+        </p>
+      )}
     </section>
   );
 }
