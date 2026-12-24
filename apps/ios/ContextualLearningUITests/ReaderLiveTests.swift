@@ -1308,12 +1308,8 @@ final class ReaderLiveTests: XCTestCase {
             NSPredicate(format: "label IN %@", ["Open", "打開", "開啟"])
         ).firstMatch
         let imported = app.staticTexts["範例教材：時間與轉折"].firstMatch
-        // The picker runs in another process and can ignore a tap while it updates.
-        for _ in 0..<3 where !imported.exists {
-            if open.waitForExistence(timeout: 2), open.isHittable { open.tap() }
-            if imported.waitForExistence(timeout: 5) { break }
-        }
-        XCTAssertTrue(imported.waitForExistence(timeout: 5), app.debugDescription)
+        if open.waitForExistence(timeout: 2) { open.tap() }
+        XCTAssertTrue(imported.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertFalse(app.alerts["無法完成操作"].exists)
     }
 
