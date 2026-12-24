@@ -1,0 +1,2 @@
+# Prettier requires LF; Windows checkouts would otherwise convert to CRLF.
+* text=auto eol=lf

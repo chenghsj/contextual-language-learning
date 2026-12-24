@@ -2,13 +2,28 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { authorizationCode } from "./oauth";
 
+/**
+ * Account login is macOS-only because of Keychain, but the callback listener is
+ * portable. The platform guard runs before the first await, so faking macOS for
+ * the synchronous part of the call exercises the listener on every CI runner.
+ */
+function authorizeAsMac(...args: Parameters<typeof authorizationCode>) {
+  const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+  Object.defineProperty(process, "platform", { ...original, value: "darwin" });
+  try {
+    return authorizationCode(...args);
+  } finally {
+    Object.defineProperty(process, "platform", original);
+  }
+}
+
 test("closing the owned OAuth tab aborts the callback wait and closes its listener", async () => {
   const controller = new AbortController();
   let opened!: (url: string) => void;
   const opening = new Promise<string>(resolve => {
     opened = resolve;
   });
-  const pending = authorizationCode("synthetic.apps.googleusercontent.com", {
+  const pending = authorizeAsMac("synthetic.apps.googleusercontent.com", {
     signal: controller.signal,
     onAuthorization: opened,
   });
@@ -43,7 +58,7 @@ test("a successful callback finishes normally and a late tab closure is harmless
   const opening = new Promise<string>(resolve => {
     opened = resolve;
   });
-  const pending = authorizationCode("synthetic", {
+  const pending = authorizeAsMac("synthetic", {
     signal: controller.signal,
     onAuthorization: opened,
   });
