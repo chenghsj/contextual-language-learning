@@ -40,6 +40,13 @@ export function setupConfiguration({ platform, arch, version, extensionIds, mode
   return { platform, arch, version, extensionIds, mode, nodeVersion };
 }
 
+/**
+ * PowerShell 7 exports its own PSModulePath. Windows PowerShell 5.1 would then load
+ * incompatible Archive modules, so let powershell.exe rebuild its default path.
+ */
+export const windowsPowerShellEnv = (env = process.env) =>
+  Object.fromEntries(Object.entries(env).filter(([key]) => key.toLowerCase() !== "psmodulepath"));
+
 async function downloadRuntime(platform, arch, temporary) {
   const target = (platform === "win32" ? "win" : platform) + "-" + arch;
   const basename = `node-v${nodeVersion}-${target}`;
@@ -276,16 +283,20 @@ export async function buildHostSetup(options) {
     const path = join(outputDir, filename);
     await rm(path, { force: true });
     if (process.platform === "win32") {
-      await exec("powershell.exe", [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        // Archive errors are otherwise non-terminating and leave a partial result.
-        "$ErrorActionPreference = 'Stop'; Compress-Archive -Path " +
-          psQuote(join(stage, "*")) +
-          " -DestinationPath " +
-          psQuote(path),
-      ]);
+      await exec(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          // Archive errors are otherwise non-terminating and leave a partial result.
+          "$ErrorActionPreference = 'Stop'; Compress-Archive -Path " +
+            psQuote(join(stage, "*")) +
+            " -DestinationPath " +
+            psQuote(path),
+        ],
+        { env: windowsPowerShellEnv() },
+      );
     } else await exec("zip", ["-X", "-q", "-r", path, ".", "-x", "*.DS_Store"], { cwd: stage });
     const sha256 = createHash("sha256")
       .update(await readFile(path))

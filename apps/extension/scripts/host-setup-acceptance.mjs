@@ -10,6 +10,7 @@ import {
   browserManifestLocation,
   installationDir,
 } from "../../local-host/scripts/native-host-platform.mjs";
+import { windowsPowerShellEnv } from "../../../scripts/package-host-setup.mjs";
 
 const run = promisify(execFile);
 const psQuote = value => "\'" + value.replaceAll("\'", "\'\'") + "\'";
@@ -31,14 +32,18 @@ const extracted = join(home, "extracted");
 await mkdir(extracted);
 const platform = process.platform;
 if (platform === "win32") {
-  await run("powershell.exe", [
-    "-NoProfile",
-    "-Command",
-    "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath " +
-      psQuote(archive) +
-      " -DestinationPath " +
-      psQuote(extracted),
-  ]);
+  await run(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-Command",
+      "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath " +
+        psQuote(archive) +
+        " -DestinationPath " +
+        psQuote(extracted),
+    ],
+    { env: windowsPowerShellEnv() },
+  );
 } else await run("unzip", ["-q", archive, "-d", extracted]);
 const root =
   platform === "darwin" ? join(extracted, "CLL 本機服務.app/Contents/Resources") : extracted;
