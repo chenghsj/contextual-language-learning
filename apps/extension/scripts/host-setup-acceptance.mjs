@@ -2,7 +2,7 @@ import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, readFile, mkdir, writeFile, access, rm } from "node:fs/promises";
+import { mkdtemp, readFile, mkdir, writeFile, access, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -174,8 +174,10 @@ try {
     await page.getByRole("status").filter({ hasText: "安裝完成。" }).waitFor();
     console.log("PASS packaged UI installs/updates real Host with bundled runtime", candidate);
   }
-  // Delete the package's runtime: the installed Host must remain independent.
-  await rm(node);
+  // Take away the package's runtime: the installed Host must remain independent.
+  // The setup server still runs from it, and Windows can rename but not delete a running .exe.
+  await rename(node, node + ".unavailable");
+  await assert.rejects(access(node), { code: "ENOENT" });
   const nativeLauncher = installedLauncher;
   await run(
     process.execPath,
