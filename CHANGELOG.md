@@ -8,6 +8,10 @@ Notable user-facing changes to AI-powered Contextual Language Learning are recor
 - Finish lessons whose review still reports errors and mark the affected sentences in the reader, scene favorites, the iOS app and Markdown, instead of failing the whole lesson. Resuming a lesson that previously stopped at this check completes it.
 - On iPhone and iPad, scale all reading text with the text-size setting, show every learning language by name, show saved readings for examples, put sentence controls in one row of larger targets, open the next scene from the end of the current one, and remember the translation and pronunciation choices.
 - Apply the existing Korean, Indonesian, Thai and Portuguese accuracy rules while writing explanations.
+- Fix Netflix subtitles that lost their later lines when a line break inside one subtitle left a blank line.
+- Keep automatic Google Drive backup on when a Drive check fails. The lesson being created is not backed up and is not uploaded automatically later.
+- Show readable lessons and custom content when a saved file is damaged, with a notice about the items that could not be read. Previously one damaged file hid the whole library. Update the extension and local service together to see the notice.
+- Rewrite the privacy and security documents to match the current extension, local service, web reader and iOS app.
 - Rename the product to AI-powered Contextual Language Learning and update its video-based, contextual-learning descriptions across extension metadata, UI and documentation.
 - Use Contextual Language Learning in Drive sign-in pages, Native Host descriptions, release titles and download filenames; migrate local data to the new folders while retaining recovery copies, read legacy Drive metadata and copy existing Keychain credentials on use. Reinstall the local service for the new Native Host registration.
 
