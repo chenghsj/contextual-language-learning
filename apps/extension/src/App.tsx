@@ -599,6 +599,9 @@ function AppContent() {
     },
     profile,
     defaults: { agent, destination, backup },
+    driveAccessFailed:
+      driveAccess?.status === "failed" &&
+      driveAccess.accountId === (backup.accountId ?? driveAccounts[0]?.id),
     hydrated,
     locale: uiLocale,
     initialLocale: browserLocale,
@@ -959,12 +962,8 @@ function AppContent() {
         if (cancelled) return;
         setDriveAccess({ accountId, status: "failed" });
         setDriveConnectError(cause instanceof Error ? cause.message : t("connectDriveError"));
-        // Keep locally saved lessons usable; never report an unusable backup as enabled.
-        setBackup(current =>
-          current.accountId === accountId && current.enabled
-            ? { ...current, enabled: false }
-            : current,
-        );
+        // Often temporary (offline, Host restart, quota), so keep the saved preference.
+        // The failed status is shown and new lessons stay local until access returns.
       });
     return () => {
       cancelled = true;
@@ -2801,7 +2800,7 @@ function AppContent() {
               />
               <RequestBackupSwitch
                 locale={uiLocale}
-                enabled={(requestBackup ?? backup).enabled}
+                enabled={createFlow.backup.enabled}
                 disabled={!driveAccessVerified || checking}
                 accountEmail={driveAccounts.find(account => account.id === selectedDriveId)?.email}
                 accessStatus={

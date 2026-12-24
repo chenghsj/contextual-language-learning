@@ -55,6 +55,8 @@ export type CreateFlowOptions = {
   };
   profile: LearningProfile;
   defaults: { agent: AgentSettings; destination: LocalDestination; backup: BackupSettings };
+  /** Drive rejected the selected account just now; the saved backup preference is unchanged. */
+  driveAccessFailed?: boolean;
   hydrated: boolean;
   locale: UiLocale;
   initialLocale: UiLocale;
@@ -147,7 +149,15 @@ export function useCreateFlow(options: CreateFlowOptions, storage: DraftStorage 
         : 2;
   const generationAgent = state.requestAgent ?? defaults.agent;
   const destination = state.requestDestination ?? defaults.destination;
-  const backup = state.requestBackup ?? defaults.backup;
+  const requestedBackup = state.requestBackup ?? defaults.backup;
+  // An unusable Drive must not block a local lesson, nor turn off the saved preference.
+  const backup = useMemo(
+    () =>
+      options.driveAccessFailed && requestedBackup.enabled
+        ? { ...requestedBackup, enabled: false }
+        : requestedBackup,
+    [options.driveAccessFailed, requestedBackup],
+  );
   const snapshot: CreateDraft = {
     version: 1,
     sourceKey:
@@ -288,6 +298,7 @@ export function useCreateFlow(options: CreateFlowOptions, storage: DraftStorage 
     defaults.backup,
     state.requestDestination,
     state.requestBackup,
+    backup,
     state.analysisSelection,
     state.contentMode,
     state.customPrompt,
@@ -377,7 +388,13 @@ export function useCreateFlow(options: CreateFlowOptions, storage: DraftStorage 
       const payload = prepareRequest();
       accepted.current = {
         requestId: payload.id,
-        draft: structuredClone({ ...snapshot, agent: generationAgent, destination, backup }),
+        // Remember the request, not a temporary Drive outage, for the next Quick Create.
+        draft: structuredClone({
+          ...snapshot,
+          agent: generationAgent,
+          destination,
+          backup: requestedBackup,
+        }),
       };
       session.start(payload);
       return { status: "started" };

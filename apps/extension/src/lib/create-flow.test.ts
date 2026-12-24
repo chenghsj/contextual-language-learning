@@ -3,7 +3,7 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { LearningProfile } from "@contextual/core";
+import type { BackupSettings, LearningProfile } from "@contextual/core";
 import { UNRESTRICTED_LEVEL } from "@contextual/core";
 import { useCreateFlow, type CreateFlow, type CreateFlowOptions } from "../hooks/use-create-flow";
 import type { DraftStorage } from "./draft-db";
@@ -67,7 +67,12 @@ class MemoryDrafts implements DraftStorage {
     this.writes.push({ key, value: copy });
   }
 }
-async function render(storage = new MemoryDrafts()) {
+async function render(
+  storage = new MemoryDrafts(),
+  defaultBackup: BackupSettings = { enabled: false },
+) {
+  let driveAccessFailed = false;
+  let rerender!: () => void;
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -91,6 +96,8 @@ async function render(storage = new MemoryDrafts()) {
   };
   function Harness() {
     const [value, setValue] = useState(profile);
+    const [, setVersion] = useState(0);
+    rerender = () => setVersion(version => version + 1);
     changeProfile = setValue;
     actualProfile = value;
     current = useCreateFlow(
@@ -100,8 +107,9 @@ async function render(storage = new MemoryDrafts()) {
         defaults: {
           agent: { provider: "openai", modelId: "default-model" },
           destination: { kind: "local" },
-          backup: { enabled: false },
+          backup: defaultBackup,
         },
+        driveAccessFailed,
         hydrated: true,
         locale: "zh-TW",
         initialLocale: "zh-TW",
@@ -136,6 +144,10 @@ async function render(storage = new MemoryDrafts()) {
     storage,
     container,
     requests,
+    async setDriveAccessFailed(failed: boolean) {
+      driveAccessFailed = failed;
+      await act(async () => rerender());
+    },
     errors,
     get flow() {
       return current;
@@ -363,6 +375,32 @@ test("Create builds standard and custom requests using overrides and records las
     assert.equal("kind" in second && second.kind, "custom");
     assert.equal("prompt" in second && second.prompt, "Summarize");
     assert.equal(second.analysisRange?.durationSource, "subtitles");
+  } finally {
+    await view.close();
+  }
+});
+
+test("a Drive outage keeps lessons local without forgetting that backup is on", async () => {
+  const backup = { enabled: true, accountId: "account" };
+  const view = await render(new MemoryDrafts(), backup);
+  const unverified = { ...available, driveAccessVerified: false };
+  try {
+    // While access is still being checked, a requested backup is never dropped silently.
+    assert.deepEqual(view.flow.submit(unverified), { status: "blocked", reason: "backup" });
+    await view.setDriveAccessFailed(true);
+    assert.equal(view.flow.backup.enabled, false);
+    await act(async () => assert.deepEqual(view.flow.submit(unverified), { status: "started" }));
+    assert.equal(view.requests[0].backup?.enabled ?? false, false);
+    await act(async () =>
+      view.flow.admitted({ id: view.requests[0].id } as Parameters<CreateFlow["admitted"]>[0]),
+    );
+    // Quick Create reuses these settings, so the outage must not be remembered as a choice.
+    const last = view.storage.values.get("last-create-settings") as CreateDraft;
+    assert.deepEqual(last.backup, backup);
+    await view.setDriveAccessFailed(false);
+    assert.deepEqual(view.flow.backup, backup);
+    await act(async () => assert.deepEqual(view.flow.submit(available), { status: "started" }));
+    assert.deepEqual(view.requests[1].backup, backup);
   } finally {
     await view.close();
   }

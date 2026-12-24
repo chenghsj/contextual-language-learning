@@ -37,7 +37,13 @@ test("saved Google identity is revalidated against the real Drive API before bac
   assert.match(app, /const \[driveAccess, setDriveAccess\]/);
   assert.match(app, /type: "driveValidate", accountId \}\)\.then\(response =>/);
   assert.match(app, /setDriveAccess\(\{ accountId, status: "verified" \}\)/);
-  assert.match(app, /setBackup\(current => current\.accountId === accountId && current\.enabled/);
+  // A failed check is shown but never rewrites the saved preference.
+  const validation = app.slice(
+    app.indexOf('type: "driveValidate", accountId })'),
+    app.indexOf("async function chooseFolder"),
+  );
+  assert.match(validation, /setDriveAccess\(\{ accountId, status: "failed" \}\)/);
+  assert.doesNotMatch(validation, /setBackup\(/);
   assert.match(app, /verified=\{driveAccessVerified\}/);
   assert.match(backupUi, /disabled=\{busy \|\| working \|\| !verified\}/);
   assert.match(backupUi, /t\("retryDriveAccess"\)/);
