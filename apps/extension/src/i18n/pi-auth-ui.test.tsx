@@ -587,7 +587,7 @@ test("SDK login event and redirect prompt follow the interface language", async 
     await act(async () => manual.click());
     const input = container.querySelector("input")!;
     assert.ok(input);
-    assert.equal(document.activeElement, input);
+    assert.equal(document.activeElement === input, true);
     assert.match(container.textContent!, /在此貼上最後的重新導向網址/);
     await act(async () => manual.click());
     assert.equal(container.querySelector("input"), null);

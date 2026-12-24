@@ -93,6 +93,11 @@ async function waitFor(predicate: () => boolean) {
   }
   assert.ok(predicate(), "DOM update did not complete");
 }
+// Radix moves focus on a timer. Compare elements with ===: when assert.equal fails on DOM nodes,
+// Node prints the whole document and can run out of memory.
+async function waitForFocus(element: Element) {
+  await waitFor(() => document.activeElement === element);
+}
 async function search(input: HTMLInputElement, value: string) {
   await act(async () => {
     Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(
@@ -126,8 +131,8 @@ test("Host diagnostics offer packaged setup without developer commands", async (
     assert.ok(view.container.textContent?.includes(ui.updateNeeded));
     assert.ok(view.container.textContent?.includes(ui.protocolMismatch));
     assert.ok(view.container.textContent?.includes(ui.localInstallerSteps));
-    assert.equal(view.container.querySelector("code"), null);
-    assert.equal(view.container.querySelector('[role="combobox"]'), null);
+    assert.equal(view.container.querySelector("code") === null, true);
+    assert.equal(view.container.querySelector('[role="combobox"]') === null, true);
     assert.doesNotMatch(
       view.container.textContent ?? "",
       /pnpm|Node\.js|scripts\/|專案根目錄|擴充功能 ID/,
@@ -276,8 +281,8 @@ test("language combobox searches aliases, selects by keyboard, dismisses and res
     assert.ok(trigger.textContent?.includes("日語"));
     await click(trigger);
     let input = document.querySelector('input[placeholder="搜尋語言"]') as HTMLInputElement;
-    assert.equal(document.activeElement, input);
-    assert.equal(document.querySelector('[aria-modal="true"]'), null);
+    await waitForFocus(input);
+    assert.equal(document.querySelector('[aria-modal="true"]') === null, true);
     assert.equal(document.body.style.pointerEvents, "");
     await search(input, "spanish");
     assert.equal(document.querySelectorAll("[cmdk-item]:not([hidden])").length, 1);
@@ -287,14 +292,14 @@ test("language combobox searches aliases, selects by keyboard, dismisses and res
     assert.deepEqual(selected, ["es"]);
     assert.match(trigger.textContent!, /西班牙語/);
     assert.equal(trigger.getAttribute("aria-expanded"), "false");
-    assert.equal(document.activeElement, trigger);
+    await waitForFocus(trigger);
     await click(trigger);
     input = document.querySelector('input[placeholder="搜尋語言"]') as HTMLInputElement;
     await search(input, "不存在的語言");
     assert.match(document.querySelector("[cmdk-empty]")!.textContent!, /找不到符合的語言/);
     await key(input, "Escape");
     assert.equal(trigger.getAttribute("aria-expanded"), "false");
-    assert.equal(document.activeElement, trigger);
+    await waitForFocus(trigger);
     assert.deepEqual(selected, ["es"], "dismissing must preserve the saved language");
     await click(trigger);
     assert.equal(
@@ -323,7 +328,7 @@ test("disabled language combobox cannot open or change selection", async () => {
   );
   try {
     await click(view.container.querySelector("button")!);
-    assert.equal(document.querySelector("[cmdk-input]"), null);
+    assert.equal(document.querySelector("[cmdk-input]") === null, true);
   } finally {
     await view.close();
   }
@@ -347,7 +352,7 @@ test("setting help opens its level descriptions and Escape returns focus to its 
     assert.match(content.textContent!, /Everyday conversations/);
     await key(content, "Escape");
     assert.equal(trigger.getAttribute("aria-expanded"), "false");
-    assert.equal(document.activeElement, trigger);
+    await waitForFocus(trigger);
   } finally {
     await view.close();
   }
@@ -375,7 +380,7 @@ test("page buttons navigate, Accordion toggles content and Switch preserves cont
     await act(async () => {
       pages[1].focus();
     });
-    assert.equal(document.activeElement, pages[1]);
+    await waitForFocus(pages[1]);
     await click(pages[1]);
     assert.equal(pages[1].getAttribute("aria-current"), "page");
     assert.equal(pages[0].getAttribute("aria-current"), null);
@@ -511,7 +516,7 @@ test("subtitle import uses a file button and applies pasted text only on explici
     await click(pasteButton);
     assert.deepEqual(applied, ["Manual subtitle draft"]);
     await click(tabs[0]);
-    assert.equal(view.container.querySelector("textarea"), null);
+    assert.equal(view.container.querySelector("textarea") === null, true);
     await click(tabs[1]);
     assert.equal(
       view.container.querySelector("textarea")!.value,
