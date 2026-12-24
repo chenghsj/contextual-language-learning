@@ -125,9 +125,15 @@ export function normalizedVttCues(
     throw new Error("No usable subtitle cues or too many cues.");
   const lines: string[] = ["WEBVTT", ""];
   for (const cue of cues) {
+    // A blank line ends a VTT cue, so markup such as "<br/>" followed by source
+    // indentation must not leave one between two spoken lines.
     const text = cue.text
       .replace(/\r/g, "")
       .replace(/[\t ]+/g, " ")
+      .split("\n")
+      .filter(line => line.trim())
+      .map(line => line.replace(/^ | $/g, ""))
+      .join("\n")
       .trim();
     if (!text || cue.startMs < 0 || cue.endMs <= cue.startMs) continue;
     size += text.length;

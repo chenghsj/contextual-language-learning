@@ -48,6 +48,36 @@ test("Netflix TTML grouped ruby pairs and XML literal text stay aligned", () => 
   ]);
 });
 
+test("Netflix line breaks followed by indentation or another break keep every spoken line", () => {
+  const dom = new JSDOM();
+  const body = (inner: string) =>
+    parseSubtitles(
+      normalizeNetflixTimedText(
+        `<tt xmlns="http://www.w3.org/ns/ttml"><body><div>${inner}</div></body></tt>`,
+        value => new dom.window.DOMParser().parseFromString(value, "application/xml"),
+      ),
+    ).map(cue => cue.originalText);
+  for (const separator of [
+    "<br/>",
+    "<br/>\n     ",
+    "<br/><br/>",
+    "<br/> <br/>\n",
+    "<br/>\u3000<br/>",
+  ])
+    assert.deepEqual(
+      body(`<p begin="1s" end="2s">first${separator}second</p><p begin="3s" end="4s">third</p>`),
+      body(`<p begin="1s" end="2s">first<br/>second</p><p begin="3s" end="4s">third</p>`),
+      JSON.stringify(separator),
+    );
+  const [joined, next] = body(
+    `<p begin="1s" end="2s">first<br/><br/>second</p><p begin="3s" end="4s">third</p>`,
+  );
+  assert.match(joined, /first\s+second/);
+  assert.equal(next, "third");
+  // Ideographic indentation inside a spoken line is source text, not layout.
+  assert.match(body(`<p begin="1s" end="2s">一行目<br/>\u3000二行目</p>`)[0], /二行目/);
+});
+
 test("only existing HTTPS Netflix caption endpoints are used", () => {
   assert.equal(allowedNetflixSubtitleUrl("https://a.nflxvideo.net/timedtext.vtt?token=abc"), true);
   assert.equal(allowedNetflixSubtitleUrl("https://nflximg.net/subtitle.xml"), true);
