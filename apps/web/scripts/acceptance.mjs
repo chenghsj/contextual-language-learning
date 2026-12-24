@@ -330,7 +330,19 @@ try {
       const second = await context.newPage();
       await second.goto(server.resolvedUrls.local[0]);
       await second.locator(".cards > li").first().waitFor();
-      await page.getByRole("button", { name: "登出並清除本機副本" }).click();
+      const logout = page.getByRole("button", { name: "登出並清除本機副本" });
+      const logoutDialog = page.getByRole("alertdialog", { name: "登出並清除本機副本？" });
+      await logout.click();
+      await logoutDialog.getByRole("button", { name: "取消", exact: true }).click();
+      await logoutDialog.waitFor({ state: "detached" });
+      assert.equal(
+        await logout.evaluate(node => node === document.activeElement),
+        true,
+        "cancelling returns focus to the sign-out button",
+      );
+      assert.ok(await cards.count(), "cancelling keeps the account and its materials");
+      await logout.click();
+      await logoutDialog.getByRole("button", { name: "登出並清除", exact: true }).click();
       await second.getByText("連結你的 Google Drive", { exact: true }).waitFor();
       assert.equal(await second.locator(".cards > li").count(), 0, "logout clears other tabs");
       assert.deepEqual(errors, []);

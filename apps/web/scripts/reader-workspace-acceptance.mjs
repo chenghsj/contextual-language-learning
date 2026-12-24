@@ -373,6 +373,57 @@ try {
       await context.close();
     }
   }
+  for (const [width, height] of [
+    [320, 568],
+    [375, 667],
+  ]) {
+    const context = await browser.newContext({
+      viewport: { width, height },
+      reducedMotion: "reduce",
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    const embeds = [];
+    await mockYouTube(page, embeds);
+    await page.goto(server.resolvedUrls.local[0] + "?demo=1");
+    await page
+      .locator(".cards > li")
+      .filter({ hasText: "完整情境教材" })
+      .getByRole("button")
+      .click();
+    const video = page.locator('iframe[title^="YouTube 影片："]');
+    const scroll = page.locator('[data-ui="lessonContent"]');
+    await video.waitFor();
+    await scroll.waitFor();
+    await page.waitForFunction(() => !!window.syntheticPlayer);
+    const before = (await scroll.boundingBox()).height;
+    const loaded = embeds.length;
+    const settle = () => page.waitForTimeout(150);
+    await scroll.evaluate(node => (node.scrollTop = 60));
+    await settle();
+    assert.equal(await video.isVisible(), true, "programmatic scrolling keeps the video");
+    await scroll.evaluate(node => (node.scrollTop = 0));
+    await page.evaluate(() => window.syntheticPlayer.playVideo());
+    await scroll.hover();
+    await page.mouse.wheel(0, 60);
+    await settle();
+    assert.equal(await video.isVisible(), true, "a playing video stays while reading");
+    await page.evaluate(() => window.syntheticPlayer.pauseVideo());
+    await page.mouse.wheel(0, 40);
+    await video.waitFor({ state: "hidden" });
+    const after = (await scroll.boundingBox()).height;
+    assert.ok(after >= before + 150, `reading area grows from ${before}px to ${after}px`);
+    await page.screenshot({ path: join(output, `reading-${width}x${height}.png`) });
+    await page.getByRole("button", { name: "顯示影片", exact: true }).click();
+    await video.waitFor();
+    await scroll.hover();
+    await page.mouse.wheel(0, 80);
+    await settle();
+    assert.equal(await video.isVisible(), true, "a video the reader reopened stays open");
+    assert.equal(embeds.length, loaded, "automatic collapse does not reload the video");
+    console.log(`PASS small phone ${width}x${height}: reading area ${before}px → ${after}px`);
+    await context.close();
+  }
   await writeFile(join(output, "workspace-results.json"), JSON.stringify(results, null, 2));
 } finally {
   await browser?.close();
