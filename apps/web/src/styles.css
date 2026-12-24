@@ -43,6 +43,8 @@
   --popover-foreground: oklch(0.2671 0.0196 98.939);
   --primary: oklch(0.6171 0.1375 39.0427);
   --primary-foreground: oklch(1 0 0);
+  /* Primary as small text: at least 4.5:1 on background, card and muted. */
+  --primary-text: oklch(0.53 0.1375 39.0427);
   --secondary: oklch(0.9245 0.0138 92.9892);
   --secondary-foreground: oklch(0.4334 0.0177 98.6048);
   --muted: oklch(0.9341 0.0153 90.239);
@@ -71,6 +73,7 @@
   --popover-foreground: oklch(0.9211 0.004 106.4781);
   --primary: oklch(0.6724 0.1308 38.7559);
   --primary-foreground: oklch(0.1908 0.002 106.5859);
+  --primary-text: oklch(0.69 0.1308 38.7559);
   --secondary: oklch(0.9818 0.0054 95.0986);
   --secondary-foreground: oklch(0.3085 0.0035 106.6039);
   --muted: oklch(0.2213 0.0038 106.707);
@@ -160,7 +163,7 @@ main {
 .eyebrow {
   font-size: 10px;
   letter-spacing: 2px;
-  color: var(--primary);
+  color: var(--primary-text);
   font-weight: 650;
   margin-bottom: 14px;
 }
@@ -314,7 +317,7 @@ h1 {
   display: flex;
   justify-content: space-between;
   font-size: 11px;
-  color: var(--primary);
+  color: var(--primary-text);
 }
 .empty {
   padding: 54px 18px;
@@ -376,7 +379,7 @@ h1 {
   align-items: center;
   gap: 4px;
   font-size: 11px;
-  color: var(--primary);
+  color: var(--primary-text);
   text-decoration: none;
   margin-bottom: 25px;
 }
@@ -393,6 +396,10 @@ h1 {
 }
 .reading h3 {
   font-size: 16px;
+  margin: 24px 0 8px;
+}
+.reading :is(h4, h5, h6) {
+  margin: 20px 0 8px;
 }
 .context {
   background: var(--muted);
@@ -461,7 +468,7 @@ h1 {
   border-radius: 8px;
 }
 .markdown a {
-  color: var(--primary);
+  color: var(--primary-text);
 }
 .app-shell > footer {
   display: flex;
@@ -594,7 +601,8 @@ h1 {
 .search-field > svg {
   position: absolute;
   left: 12px;
-  top: 10px;
+  top: 50%;
+  transform: translateY(-50%);
   color: var(--muted-foreground);
   pointer-events: none;
 }
@@ -936,7 +944,7 @@ h1 {
   align-items: center;
   align-self: flex-start;
   gap: 6px;
-  color: var(--primary);
+  color: var(--primary-text);
   font-size: 12px;
 }
 .video-reading-layout:has([data-slot="resizable-handle"][data-separator="active"]) iframe {
@@ -1099,5 +1107,70 @@ h1 {
     visibility: hidden;
     height: 0;
     padding: 0;
+  }
+}
+
+/*
+ * Touch screens need targets of at least 44px. Words inside a sentence stay inline, and the shared
+ * reader keeps its compact sizes in the extension.
+ */
+@media (pointer: coarse) {
+  .app-shell button:not([data-ui="source-chunk-hover"]),
+  .app-shell input,
+  [role="dialog"] button,
+  [role="alertdialog"] button,
+  [role="option"] {
+    min-height: 44px;
+  }
+  .app-shell button:not([data-ui="source-chunk-hover"]) {
+    min-width: 44px;
+  }
+  .app-shell [role="tablist"] {
+    height: auto;
+  }
+  .brand,
+  .source-link,
+  .video-sidebar a {
+    min-height: 44px;
+  }
+  .video-sidebar a {
+    align-self: center;
+  }
+  .reading-toolbar {
+    padding-block: 4px;
+  }
+  .video-sidebar-toolbar {
+    margin-top: 0;
+  }
+  .reader-mode .video-sidebar {
+    padding-bottom: 2px;
+  }
+  .video-reading-layout[data-video-collapsed="true"] .video-sidebar-toolbar {
+    margin-bottom: 0;
+  }
+  /* Take the extra height from the spacing, so short phones keep their reading space. */
+  .web-shared-reader [data-ui="reader-header"] {
+    padding-block: 4px;
+  }
+  .web-shared-reader [data-ui="reader-header"] nav {
+    margin-top: 0;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+  }
+  .web-shared-reader [data-ui="unifiedPlayer"] {
+    padding-top: 4px;
+  }
+  .web-shared-reader [data-ui="player-target"] {
+    margin-bottom: -4px;
+  }
+  .web-shared-reader [data-ui="unifiedPlayer"] input[type="range"] {
+    margin-block: -4px -8px;
+  }
+  /* Keep the taller button centered on the first line of its sentence. */
+  .web-shared-reader [data-ui="sentence-actions"] {
+    grid-template-columns: none;
+    grid-auto-columns: 44px;
+  }
+  .web-shared-reader [data-ui="sentence-actions"] button {
+    margin-block: -6px;
   }
 }

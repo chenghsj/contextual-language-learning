@@ -608,20 +608,7 @@ function App({ demo }: { demo?: DemoSession }) {
                 </p>
               </div>
               <div className="connection-actions">
-                {connected ? (
-                  view === "favorites" ? (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label="重新整理收藏"
-                      title="重新整理收藏"
-                      disabled={busy || !online}
-                      onClick={() => void refresh()}
-                    >
-                      <RefreshCw size={17} className={busy ? "spinning" : ""} />
-                    </Button>
-                  ) : null
-                ) : (
+                {!connected && (
                   <Button
                     size="sm"
                     disabled={!clientId || !googleReady || busy || !online}
@@ -686,6 +673,16 @@ function App({ demo }: { demo?: DemoSession }) {
                       <h2>
                         我的收藏 <span>{items.length}</span>
                       </h2>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label="重新整理收藏"
+                        title="重新整理收藏"
+                        disabled={busy || !connected || !online}
+                        onClick={() => void refresh()}
+                      >
+                        <RefreshCw className={busy ? "spinning" : ""} />
+                      </Button>
                     </div>
                     <div className="filters">
                       <label className="search-field">

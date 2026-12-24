@@ -2692,7 +2692,7 @@ function AppContent() {
                   }
                 </p>
               </div>
-              <div className="flex min-w-0 items-center justify-between gap-2">
+              <div className="mt-2 flex min-w-0 items-center justify-between gap-2 border-t border-border pt-4">
                 <div className="grid min-w-0 gap-1">
                   <h3 className="text-ui-heading font-semibold">{ux.contentSettings}</h3>
                   <p>

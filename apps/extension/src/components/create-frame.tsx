@@ -110,7 +110,7 @@ export function CreateFrame({
       <footer
         data-ui="create-footer"
         hidden={subtitlePreview}
-        className="flex hidden:!hidden shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-background py-3 pb-[max(12px,env(safe-area-inset-bottom))]"
+        className="flex hidden:!hidden shrink-0 items-center justify-between gap-2 border-t border-border bg-background py-3 pb-[max(12px,env(safe-area-inset-bottom))]"
       >
         {createStep > 0 && (
           <Button variant="ghost" onClick={() => create.goTo(createStep - 1)}>
@@ -144,7 +144,7 @@ export function CreateFrame({
           </Button>
         ) : (
           <Button
-            className="h-auto min-h-9 px-3 py-2 text-center text-xs font-semibold leading-[1.4] whitespace-normal wrap-anywhere"
+            className="h-auto min-h-9 min-w-0 shrink px-3 py-2 text-center leading-[1.4] whitespace-normal wrap-anywhere"
             onClick={onSubmit}
             disabled={!canSubmit}
           >

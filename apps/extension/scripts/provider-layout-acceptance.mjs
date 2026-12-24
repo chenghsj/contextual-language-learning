@@ -67,6 +67,8 @@ try {
     const google = connected.getByRole("button", { name: /^Google/ });
     await openai.getByText("帳號登入 · 使用中", { exact: true }).waitFor();
     await google.getByText("API Key", { exact: true }).waitFor();
+    // Let the settings sheet settle; the panel must reveal the expanded row by itself.
+    await page.waitForTimeout(500);
     await placeNearBottom(openai);
     await openai.click();
     await waitInsideSettings(connected.getByRole("button", { name: "登出", exact: true }));
