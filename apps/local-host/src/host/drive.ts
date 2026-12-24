@@ -1,5 +1,10 @@
-import type { HostRequest } from "@immersive/core";
-import { listDriveLessons, getDriveDocument, validateDriveAccess } from "../drive/api";
+import type { HostRequest } from "@contextual/core";
+import {
+  listDriveLessons,
+  getDriveDocument,
+  validateDriveAccess,
+  existingDriveFolder,
+} from "../drive/api";
 import {
   accessTokenFor,
   connectGoogleAccount,
@@ -8,9 +13,17 @@ import {
   listGoogleAccounts,
 } from "../drive/oauth";
 import { chooseLocalFolder } from "../storage/folders";
+import { openLocalFolder } from "../platform/folder-opener";
 import { resumePendingBackups } from "../storage/backup";
 import { createDocumentSync } from "../storage/document-sync";
+import { skipUnreadable } from "../storage/unreadable";
 import type { HostDispatcherDeps } from "./context";
+
+const googleLogins = new Map<string, AbortController>();
+export function interruptDriveLogins() {
+  for (const controller of googleLogins.values()) controller.abort();
+  googleLogins.clear();
+}
 
 /** Drive account, restore and backup scheduling operations. */
 export async function handleDriveRequest(
@@ -36,8 +49,10 @@ export async function handleDriveRequest(
       await accessTokenFor(request.accountId);
       let count = 0;
       for (const summary of await storage.jobs.listRecords()) {
-        if (await createDocumentSync(storage).setBackupAccount(summary.id, request.accountId))
-          count++;
+        const scheduled = await skipUnreadable(summary.id, () =>
+          createDocumentSync(storage).setBackupAccount(summary.id, request.accountId),
+        );
+        if (scheduled) count++;
       }
       reply({ id: request.id, type: "backupsScheduled", count });
       return true;
@@ -48,6 +63,13 @@ export async function handleDriveRequest(
       return true;
     case "chooseFolder":
       reply({ id: request.id, type: "folder", directory: await chooseLocalFolder() });
+      return true;
+    case "openFolder":
+      reply({
+        id: request.id,
+        type: "folderOpened",
+        directory: await openLocalFolder(request.directory),
+      });
       return true;
     case "driveAccounts":
       reply({
@@ -61,8 +83,33 @@ export async function handleDriveRequest(
       await disconnectGoogleAccount(request.accountId);
       reply({ id: request.id, type: "driveDisconnected", accountId: request.accountId });
       return true;
-    case "driveConnect":
-      reply({ id: request.id, type: "driveConnected", account: await connectGoogleAccount() });
+    case "driveConnect": {
+      const controller = new AbortController();
+      googleLogins.set(request.id, controller);
+      try {
+        const account = await connectGoogleAccount({
+          signal: controller.signal,
+          onAuthorization: url => reply({ id: request.id, type: "driveAuth", url }),
+        });
+        reply({ id: request.id, type: "driveConnected", account });
+      } catch (error) {
+        if (controller.signal.aborted) throw new Error("Google authorization was declined");
+        throw error;
+      } finally {
+        googleLogins.delete(request.id);
+      }
+      return true;
+    }
+    case "driveAuthCancel":
+      googleLogins.get(request.loginId)?.abort();
+      return true;
+    case "driveFolder":
+      reply({
+        id: request.id,
+        type: "driveFolder",
+        accountId: request.accountId,
+        url: await existingDriveFolder(request.accountId),
+      });
       return true;
     case "driveValidate":
       await validateDriveAccess(request.accountId);

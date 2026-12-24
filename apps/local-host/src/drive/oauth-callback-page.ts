@@ -7,7 +7,7 @@
 export type OAuthCallbackOutcome = "success" | "error";
 /** Embedded at build time: the localhost OAuth page cannot load Chrome extension assets. */
 const BRAND_ICON =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAMAAABg3Am1AAABgFBMVEXOXEAAAADMVjnVYkb9+vX617n65NL0xq7428mqVVXOWz7ahm7/f3//AADWdVroqI7OWz9/fwDssZrvzsLelYHNWj7PW0DilXnGSi7PW0Ddkn7SXEDQW0HYfGPjnof/VVX57OO/Pz/suqf//wDQWUbQYzf/fwD/fz/KWTvNWz3QWz7LWT7NW0B/f3+qVSraSEjaYUjgZUbgj3IAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADbzr8mAAAAgHRSTlP9AP3+/v7+/f0DM/0CAf39uAL+/v7Btf39wv5zMP39A/4E/gEQDgIEE0R1mpICBgcV//4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAF2vLb8AAALqSURBVHjanZaJeqIwEICTmVwUSSq2ghWsq3Xb7r37/g+3kxBudI/5PhVh/mTuwHgv51WyKKvzQIm1F9mHjF+VwcMWeKbPpaqquyW5RIUeyNb8Zb9jV2W3f+NZ1gN0uWeI1wF6tg9qDZBl3+5vaEdm+xIIArLk+aY+QCS+J1kAEv7l5y392nkCGH4mVQISXmG31lwYHGRQJ+qdlBlf8WgQAM6E3AVtLLCDRsBHiiZb8SqqH4yaiVD4y5i8RK0K2uKOJ+yVf/IbAG7EXI4nTCVJUaLXxz1/ZR8ai+Ak1CGdClpnPCDztAkUf2YJ3xIAVoi6nDpcFkoFfalU7UP1yFfkQwCehIEukKxLiy0aoGjuPPKPrAkSAZsIAKYIfZxRk74tmb+Fy0AqVAotgmClTMs093cIWC8ADxQe3W4C1uaSIJXfBsTxCeJ+J1sAOln/ARDiAM0O4pB6v6IP63mUItDEMcRbdRU7AsY7OBZNIsB0PXHVJG2hc5qA9g/uFgGr+6gC1EqZIvLLPvhsdTmn8PjCkLTlJHFkx8O8e2rZ1J6UxodpaJL3VJmh0D8dlk/TUIGUyjFwzF2eh08efp0RpKi1RqQvqRxMnDZTewqh1SGWfOmU79Fd7zSZZPRYfC9oVxTOMXRknYWJSWYstIL3oGDS0frB7WHiCJhuEACpqcLTGKdJlIbT4hjKKaTAluCUZ+3IhyehBqufTAtQTRW2pJ6QGkaJQzJ5mIRQsZKiVJ+UdDTNqAs9sKIxs8VBFwwlpCGYL7VPA8N7GjNxkPnW2uiw8CaKMeRBsJ6+i1BLfpAlcVSykB7qzbQdStboAtNc+2z42qOa9KOSf+U7bCeEE6YfMWgD6EcyNAN/d16Hcf+ObXs96L6027aErtyxGff+QOmGykB/dKiEHeOBQkfWZRv3gKnW+JCLRxaddW8hecOOgxFId3B7aQ/F6bG7ZNX42KXL878d7PHN4Mfie0N1V73MXh3+4+Xkr19/fgN8+jVwJwwNOwAAAABJRU5ErkJggg==";
+  "data:image/png;base64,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";
 
 const styles = `
   :root {
@@ -120,13 +120,13 @@ export function oauthCallbackPageStart(nonce: string): string {
   return `<!doctype html>
 <html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>正在連結 Google Drive · Immersive Learning</title>
+<title>正在連結 Google Drive · Contextual Language Learning</title>
 <style nonce="${safeNonce}">${styles}</style></head>
 <body data-state="pending">
 <main>
   <header class="brand">
     <img class="brand-mark" src="${BRAND_ICON}" alt="" aria-hidden="true">
-    <span class="brand-name">Immersive Learning<span class="brand-sub">Google Drive 帳號連結</span></span>
+    <span class="brand-name">Contextual Language Learning<span class="brand-sub">Google Drive 帳號連結</span></span>
   </header>
   <section data-slot="card" aria-labelledby="oauth-title">
     <div class="card-body">
@@ -146,13 +146,12 @@ export function oauthCallbackPageStart(nonce: string): string {
       <aside data-slot="alert" aria-labelledby="oauth-alert-title">
         <svg class="alert-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7h.01"/></svg>
         <div><div class="alert-heading" id="oauth-alert-title">下一步</div>
-          <p class="alert-copy" id="oauth-next-step">請稍候。完成後可以回到 Immersive Learning 側邊欄。</p>
+          <p class="alert-copy" id="oauth-next-step">請稍候。完成後可以回到 Contextual Language Learning 側邊欄。</p>
         </div>
       </aside>
       <div class="separator"></div>
       <footer class="footer">
         <p class="footnote" id="oauth-footnote">此頁面不會顯示或儲存你的 Google 憑證。</p>
-        <span class="footnote" id="oauth-shortcut">完成後按 ⌘W 關閉分頁</span>
       </footer>
     </div>
   </section>
@@ -160,22 +159,22 @@ export function oauthCallbackPageStart(nonce: string): string {
 <script nonce="${safeNonce}">
   "use strict";
   try { history.replaceState(null, "", location.pathname); } catch (_) {}
-  window.__immersiveOAuthComplete = function (state) {
+  window.__contextualOAuthComplete = function (state) {
     if (state !== "success" && state !== "error") return;
     var copy = state === "success" ? {
       badge: "連結成功",
       title: "Google Drive 已連結",
       description: "帳號已驗證，授權已安全儲存在本機。你現在可以使用 Google Drive 自動備份。",
-      next: "回到 Immersive Learning 側邊欄，即可看到已連結的 Google 帳號。",
-      footnote: "連結完成後，可以回到 Immersive Learning 側邊欄。",
-      pageTitle: "Google Drive 已連結 · Immersive Learning"
+      next: "回到 Contextual Language Learning 側邊欄，即可看到已連結的 Google 帳號。",
+      footnote: "可關閉此分頁，返回側邊欄。",
+      pageTitle: "Google Drive 已連結 · Contextual Language Learning"
     } : {
       badge: "連結未完成",
       title: "無法完成 Google 帳號連結",
       description: "授權過程未能完成。你的本地教材不受影響。",
-      next: "請返回 Immersive Learning 側邊欄查看具體錯誤，再重新連結。",
+      next: "請返回 Contextual Language Learning 側邊欄查看具體錯誤，再重新連結。",
       footnote: "返回側邊欄查看錯誤與重新連結方式。",
-      pageTitle: "Google Drive 連結失敗 · Immersive Learning"
+      pageTitle: "Google Drive 連結失敗 · Contextual Language Learning"
     };
     document.body.dataset.state = state;
     document.getElementById("oauth-badge").textContent = copy.badge;
@@ -192,7 +191,7 @@ export function oauthCallbackPageStart(nonce: string): string {
 /** Append after token exchange and Keychain storage, then end the response. */
 export function oauthCallbackPageEnd(nonce: string, outcome: OAuthCallbackOutcome): string {
   const safeNonce = checkedNonce(nonce);
-  return `<script nonce="${safeNonce}">window.__immersiveOAuthComplete("${outcome}");</script></body></html>`;
+  return `<script nonce="${safeNonce}">window.__contextualOAuthComplete("${outcome}");</script></body></html>`;
 }
 
 export function oauthCallbackHeaders(nonce: string): Record<string, string> {

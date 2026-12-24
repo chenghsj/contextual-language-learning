@@ -8,7 +8,8 @@ import {
   type JobSummary,
   type LearningDocument,
   type PlaybackOverride,
-} from "@immersive/core";
+} from "@contextual/core";
+import type { UnreadableHandler } from "./unreadable";
 
 export const LessonJobRecordSchema = z.object({
   schemaVersion: z.literal(1),
@@ -23,20 +24,23 @@ export type LessonJobRecord = z.infer<typeof LessonJobRecordSchema>;
 export interface JobRepository {
   deleteHistory(id: string): Promise<void>;
   getRecord(id: string): Promise<LessonJobRecord | null>;
-  listRecords(): Promise<JobSummary[]>;
+  listRecords(onUnreadable?: UnreadableHandler): Promise<JobSummary[]>;
   updateRecord(
     id: string,
     change: (current: LessonJobRecord) => LessonJobRecord,
   ): Promise<LessonJobRecord>;
   create(job: JobSnapshot): Promise<void>;
   get(id: string): Promise<JobSnapshot | null>;
-  list(limit?: number): Promise<JobSummary[]>;
+  /** Damaged files are reported and skipped; reading one directly still rejects. */
+  list(limit?: number, onUnreadable?: UnreadableHandler): Promise<JobSummary[]>;
   update(id: string, change: (current: JobSnapshot) => JobSnapshot): Promise<JobSnapshot>;
 }
 
 export interface DocumentRepository {
+  delete(id: string): Promise<void>;
   get(id: string): Promise<LearningDocument | null>;
-  list(limit?: number): Promise<LearningDocument[]>;
+  /** Damaged files are reported and skipped; reading one directly still rejects. */
+  list(limit?: number, onUnreadable?: UnreadableHandler): Promise<LearningDocument[]>;
   save(document: LearningDocument, markdown: string): Promise<void>;
   updatePlaybackRange(
     id: string,

@@ -22,15 +22,12 @@ test("generation summary displays the selected model label or the honest CLI def
   assert.equal(modelDisplayName(" ", models, "CLI default"), "CLI default");
 });
 
-test("generation screen shows a compact service summary before submitting and links to settings", async () => {
+test("confirmation screen allows a request model selection and verifies the service before submission", async () => {
   const app = await readSource(new URL("../App.tsx", import.meta.url));
-  const section = app.slice(
-    app.indexOf("<h2>{flow.generate}</h2>"),
-    app.indexOf("<TaskHistory jobs={jobs}"),
-  );
-  assert.match(section, /<GenerationService locale=\{uiLocale\}/);
+  const section = app.slice(app.indexOf("<h2>{ux.confirm}</h2>"), app.indexOf("<TaskHistory"));
+  assert.match(section, /<RequestModelSelection/);
+  assert.match(section, /onReady=\{setGenerationServiceReady\}/);
   assert.ok(section.includes('setSettingsSection("ai")'));
-  assert.ok(section.indexOf("<GenerationService") < section.indexOf("onClick={startGeneration}"));
   // New users select imported Agents; legacy built-in provider IDs are not a picker.
   const imported = await readSource(new URL("../components/pi-settings.tsx", import.meta.url));
   assert.match(imported, /onSelect\(provider\.id\)/);
@@ -62,16 +59,4 @@ test("SDK settings replace CLI import and profile controls", async () => {
   const app = await readSource(new URL("../App.tsx", import.meta.url));
   assert.match(app, /<PiSettings/);
   assert.doesNotMatch(app, /<CustomAgentSettings|useOtherCliAccount/);
-});
-
-test("Drive connection verifies actual API access before enabling backup", async () => {
-  const app = await readSource(new URL("../App.tsx", import.meta.url));
-  const connect = app.slice(
-    app.indexOf("async function connectDrive()"),
-    app.indexOf("async function disconnectDrive"),
-  );
-  assert.ok(connect.indexOf('type: "driveValidate"') > connect.indexOf('type: "driveConnect"'));
-  assert.ok(
-    connect.indexOf('type: "driveValidate"') < connect.indexOf("setBackup({ enabled: true"),
-  );
 });

@@ -1,15 +1,34 @@
-import type { HostRequest, LearningDocument } from "@immersive/core";
+import type { HostRequest, LearningDocument } from "@contextual/core";
+import { compactDocument } from "@contextual/core";
 import { sourceKey } from "../duplicates";
 import { createDocumentSync } from "../storage/document-sync";
 import type { HostDispatcherDeps } from "./context";
 
-/** Library reads and calibrated playback updates operate on V5 canonical documents. */
+/** Library reads and calibrated playback updates operate on current canonical documents. */
 export async function handleLessonRequest(
   request: HostRequest,
   { storage, manager, reply }: Pick<HostDispatcherDeps, "storage" | "manager" | "reply">,
   deliverDocument: (id: string, document: LearningDocument) => void,
 ): Promise<boolean> {
   switch (request.type) {
+    case "deleteLocalLesson":
+      await createDocumentSync(storage).deleteLocal(request.documentId);
+      reply({ id: request.id, type: "localLessonDeleted", documentId: request.documentId });
+      return true;
+    case "getJobPreview": {
+      const job = await storage.jobs.get(request.jobId);
+      if (!job?.compactPlan) throw new Error("This task has no partial scene results");
+      const document = compactDocument(
+        job.request,
+        job.execution,
+        job.summary.createdAt,
+        job.compactPlan,
+      );
+      if (!document) throw new Error("No complete scene is ready yet");
+      reply({ id: request.id, type: "job", job: job.summary });
+      deliverDocument(request.id, document);
+      return true;
+    }
     case "listEndedJobs": {
       const jobs = await storage.jobs.list(Number.MAX_SAFE_INTEGER);
       reply({
@@ -37,14 +56,17 @@ export async function handleLessonRequest(
       reply({ id: request.id, type: "jobs", jobs: await manager.list() });
       return true;
     case "listLessons": {
+      const unreadable = new Set<string>();
+      const report = (id: string) => void unreadable.add(id);
       const [documents, summaries] = await Promise.all([
-        storage.documents.list(500),
-        storage.jobs.listRecords(),
+        storage.documents.list(500, report),
+        storage.jobs.listRecords(report),
       ]);
       const byId = new Map(summaries.map(summary => [summary.documentId, summary]));
       reply({
         id: request.id,
         type: "lessons",
+        ...(unreadable.size ? { unreadable: [...unreadable].slice(0, 500) } : {}),
         lessons: documents.map(doc => ({
           documentId: doc.id,
           title: doc.source.title,
@@ -53,10 +75,9 @@ export async function handleLessonRequest(
           targetLanguage: doc.profile.targetLanguage,
           level: doc.profile.level,
           sceneCount: doc.sections.length,
-          expressionCount: doc.sections.reduce(
-            (count, scene) => count + scene.focusItems.length,
-            0,
-          ),
+          schemaVersion: doc.schemaVersion,
+          pointCount: doc.schemaVersion === 7 ? doc.points.length : undefined,
+          reusableItemCount: doc.schemaVersion === 7 ? doc.reusableItems.length : undefined,
           sceneIds: doc.sections.map(scene => scene.id),
           ...(byId.get(doc.id)?.backup ? { backup: byId.get(doc.id)!.backup } : {}),
         })),

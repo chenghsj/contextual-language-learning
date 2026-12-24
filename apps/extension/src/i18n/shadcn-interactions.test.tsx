@@ -1,3 +1,4 @@
+import { HOST_PROTOCOL_VERSION } from "@contextual/core";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
@@ -92,6 +93,11 @@ async function waitFor(predicate: () => boolean) {
   }
   assert.ok(predicate(), "DOM update did not complete");
 }
+// Radix moves focus on a timer. Compare elements with ===: when assert.equal fails on DOM nodes,
+// Node prints the whole document and can run out of memory.
+async function waitForFocus(element: Element) {
+  await waitFor(() => document.activeElement === element);
+}
 async function search(input: HTMLInputElement, value: string) {
   await act(async () => {
     Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(
@@ -102,22 +108,11 @@ async function search(input: HTMLInputElement, value: string) {
   });
 }
 
-test("Host diagnostics show localized update guidance and distinguish package installs from project updates", async () => {
+test("Host diagnostics offer packaged setup without developer commands", async () => {
   const originalChrome = globalThis.chrome;
-  const copied: string[] = [];
-  const extensionId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-  const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
   globalThis.chrome = {
-    runtime: { id: extensionId, getManifest: () => ({ version: "0.1.0" }) },
+    runtime: { id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", getManifest: () => ({ version: "0.1.0" }) },
   } as typeof chrome;
-  Object.defineProperty(navigator, "clipboard", {
-    configurable: true,
-    value: {
-      writeText: async (value: string) => {
-        copied.push(value);
-      },
-    },
-  });
   const ui = hostConnectionCopy["zh-TW"];
   const view = await mount(
     <HostConnectionSettings
@@ -133,60 +128,22 @@ test("Host diagnostics show localized update guidance and distinguish package in
     />,
   );
   try {
-    assert.ok(view.container.textContent?.includes("Host 需要更新"));
-    assert.ok(!view.container.textContent?.includes("尚未連線"));
+    assert.ok(view.container.textContent?.includes(ui.updateNeeded));
     assert.ok(view.container.textContent?.includes(ui.protocolMismatch));
-    assert.ok(view.container.textContent?.includes(ui.afterInstall));
-    assert.equal(
-      view.container.querySelector("code")?.textContent,
-      "node scripts/install-host.mjs " + extensionId,
+    assert.ok(view.container.textContent?.includes(ui.localInstallerSteps));
+    assert.equal(view.container.querySelector("code") === null, true);
+    assert.equal(view.container.querySelector('[role="combobox"]') === null, true);
+    assert.doesNotMatch(
+      view.container.textContent ?? "",
+      /pnpm|Node\.js|scripts\/|專案根目錄|擴充功能 ID/,
     );
     assert.ok(
-      [...view.container.querySelectorAll("button")].some(button =>
-        button.textContent?.includes(ui.releases),
-      ),
+      !view.container.textContent?.includes(ui.downloadInstaller),
+      "unpublished local builds do not link to old online installers",
     );
-    const method = view.container.querySelector('[aria-label="安裝方式"]')!;
-    await key(method, "Enter");
-    const source = [...document.querySelectorAll('[role="option"]')].find(
-      option => option.textContent === ui.sourceInstall,
-    )!;
-    assert.ok(source);
-    await key(source, "Enter");
-    assert.equal(
-      view.container.querySelector("code")?.textContent,
-      "pnpm build\npnpm host:install " + extensionId,
-    );
-    assert.ok(view.container.textContent?.includes(ui.sourceSteps));
-    assert.ok(
-      ![...view.container.querySelectorAll("button")].some(button =>
-        button.textContent?.includes(ui.releases),
-      ),
-    );
-    await key(view.container.querySelector('[aria-label="瀏覽器"]')!, "Enter");
-    const edge = [...document.querySelectorAll('[role="option"]')].find(
-      option => option.textContent === "Edge",
-    )!;
-    await key(edge, "Enter");
-    const expected = "pnpm build\npnpm host:install " + extensionId + " --browser edge";
-    assert.equal(view.container.querySelector("code")?.textContent, expected);
-    await click(
-      [...view.container.querySelectorAll("button")].find(
-        button => button.textContent === ui.copyCommand,
-      )!,
-    );
-    assert.deepEqual(copied, [expected]);
-    await click(
-      [...view.container.querySelectorAll("button")].find(
-        button => button.textContent === ui.copyID,
-      )!,
-    );
-    assert.deepEqual(copied, [expected, extensionId]);
   } finally {
     await view.close();
     globalThis.chrome = originalChrome;
-    if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
-    else Reflect.deleteProperty(navigator, "clipboard");
   }
 });
 
@@ -210,7 +167,7 @@ test("Host checks show progress, prevent duplicate clicks and retain the complet
         checked
         sdkMode
         version="0.1.0"
-        protocolVersion={4}
+        protocolVersion={HOST_PROTOCOL_VERSION}
         busy={busy}
         lastCheckedAt={lastCheckedAt}
         error={connected ? "" : ui.connectionFailed}
@@ -229,20 +186,22 @@ test("Host checks show progress, prevent duplicate clicks and retain the complet
   const view = await mount(<HostSettings />);
   try {
     const button = [...view.container.querySelectorAll("button")].find(
-      button => button.textContent === ui.check,
+      button => button.getAttribute("aria-label") === ui.check,
     )!;
+    assert.ok(button, "Host check stays available by its accessible name");
+    const buttonFeedback = () => button.querySelector('[aria-live="polite"]')?.textContent;
     await click(button);
     assert.equal(calls, 1);
     assert.equal(button.disabled, true);
     assert.equal(button.getAttribute("aria-busy"), "true");
-    assert.equal(button.textContent, ui.checking);
+    assert.equal(buttonFeedback(), ui.checking);
     assert.ok(button.querySelector('svg[aria-hidden="true"]'));
     assert.equal(view.container.querySelector('[role="status"]')?.textContent, ui.checking);
     await click(button);
     assert.equal(calls, 1, "a pending check must not accept another click");
     await act(async () => complete(true));
     assert.equal(button.disabled, false);
-    assert.equal(button.textContent, ui.check);
+    assert.equal(buttonFeedback(), ui.check);
     assert.equal(view.container.querySelector('[role="status"]')?.textContent, ui.connected);
     assert.ok(view.container.textContent?.includes(ui.lastChecked));
     assert.equal(
@@ -263,31 +222,14 @@ test("Host checks show progress, prevent duplicate clicks and retain the complet
 });
 
 for (const connected of [true, false]) {
-  test(`Host uninstall guidance remains available when ${connected ? "connected" : "disconnected"} and copies the selected browser's package or project command`, async () => {
+  test(`Host uninstall uses Setup when connected=${connected}`, async () => {
     const originalChrome = globalThis.chrome;
-    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
-    const copied: string[] = [];
-    const opened: string[] = [];
-    let checks = 0;
     globalThis.chrome = {
       runtime: {
         id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         getManifest: () => ({ version: "0.1.0" }),
       },
-      tabs: {
-        create: async ({ url }: { url: string }) => {
-          opened.push(url);
-        },
-      },
-    } as unknown as typeof chrome;
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: {
-        writeText: async (value: string) => {
-          copied.push(value);
-        },
-      },
-    });
+    } as typeof chrome;
     const ui = hostConnectionCopy["zh-TW"];
     const view = await mount(
       <HostConnectionSettings
@@ -296,77 +238,22 @@ for (const connected of [true, false]) {
         checked
         sdkMode
         version="0.1.0"
-        protocolVersion={4}
+        protocolVersion={HOST_PROTOCOL_VERSION}
         busy={false}
         error=""
-        onCheck={() => {
-          checks++;
-        }}
+        onCheck={() => {}}
       />,
     );
     try {
       const section = view.container.querySelector('[data-ui="hostUninstall"]')!;
-      const trigger = section.querySelector("button")!;
-      assert.ok(trigger.textContent?.includes(ui.uninstall));
-      assert.equal(trigger.getAttribute("aria-expanded"), "false");
+      await click(section.querySelector("button")!);
+      assert.ok(section.textContent?.includes(ui.installerUninstall));
+      assert.ok(section.textContent?.includes(ui.uninstallEffects));
       assert.equal(section.querySelector("code"), null);
-      await click(trigger);
-      for (const copy of [
-        ui.uninstallSteps,
-        ui.uninstallEffects,
-        ui.uninstallUnavailable,
-        ui.uninstallPackageSteps,
-      ]) {
-        assert.ok(section.textContent?.includes(copy));
-      }
-      assert.equal(section.querySelector("code")?.textContent, "node scripts/uninstall-host.mjs");
-      const copyButton = [...section.querySelectorAll("button")].find(
-        button => button.textContent === ui.copyUninstallCommand,
-      )!;
-      await click(copyButton);
-      assert.deepEqual(copied, ["node scripts/uninstall-host.mjs"]);
-      assert.equal(section.querySelector('[role="status"]')?.textContent, ui.copied);
-      await key(section.querySelector(`[aria-label="${ui.uninstallBrowser}"]`)!, "Enter");
-      const edge = [...document.querySelectorAll('[role="option"]')].find(
-        option => option.textContent === "Edge",
-      )!;
-      await key(edge, "Enter");
-      assert.equal(
-        section.querySelector("code")?.textContent,
-        "node scripts/uninstall-host.mjs --browser edge",
-      );
-      assert.equal(
-        section.querySelector('[role="status"]'),
-        null,
-        "changing commands clears stale copy feedback",
-      );
-      await click(copyButton);
-      assert.equal(copied.at(-1), "node scripts/uninstall-host.mjs --browser edge");
-      await click(
-        [...section.querySelectorAll("button")].find(button => button.textContent === ui.releases)!,
-      );
-      assert.deepEqual(opened, [
-        "https://github.com/chenghsj/immersive-language-learning/releases",
-      ]);
-      await key(section.querySelector(`[aria-label="${ui.commandLocation}"]`)!, "Enter");
-      const project = [...document.querySelectorAll('[role="option"]')].find(
-        option => option.textContent === ui.projectFolder,
-      )!;
-      await key(project, "Enter");
-      assert.equal(
-        section.querySelector("code")?.textContent,
-        "pnpm host:uninstall --browser edge",
-      );
-      assert.ok(section.textContent?.includes(ui.uninstallSourceSteps));
-      assert.equal(section.querySelector('[role="status"]'), null);
-      await click(copyButton);
-      assert.equal(copied.at(-1), "pnpm host:uninstall --browser edge");
-      assert.equal(checks, 0, "copying instructions must not run a Host operation");
+      assert.equal(section.querySelector('[role="combobox"]'), null);
     } finally {
       await view.close();
       globalThis.chrome = originalChrome;
-      if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
-      else Reflect.deleteProperty(navigator, "clipboard");
     }
   });
 }
@@ -394,8 +281,8 @@ test("language combobox searches aliases, selects by keyboard, dismisses and res
     assert.ok(trigger.textContent?.includes("日語"));
     await click(trigger);
     let input = document.querySelector('input[placeholder="搜尋語言"]') as HTMLInputElement;
-    assert.equal(document.activeElement, input);
-    assert.equal(document.querySelector('[aria-modal="true"]'), null);
+    await waitForFocus(input);
+    assert.equal(document.querySelector('[aria-modal="true"]') === null, true);
     assert.equal(document.body.style.pointerEvents, "");
     await search(input, "spanish");
     assert.equal(document.querySelectorAll("[cmdk-item]:not([hidden])").length, 1);
@@ -405,14 +292,14 @@ test("language combobox searches aliases, selects by keyboard, dismisses and res
     assert.deepEqual(selected, ["es"]);
     assert.match(trigger.textContent!, /西班牙語/);
     assert.equal(trigger.getAttribute("aria-expanded"), "false");
-    assert.equal(document.activeElement, trigger);
+    await waitForFocus(trigger);
     await click(trigger);
     input = document.querySelector('input[placeholder="搜尋語言"]') as HTMLInputElement;
     await search(input, "不存在的語言");
     assert.match(document.querySelector("[cmdk-empty]")!.textContent!, /找不到符合的語言/);
     await key(input, "Escape");
     assert.equal(trigger.getAttribute("aria-expanded"), "false");
-    assert.equal(document.activeElement, trigger);
+    await waitForFocus(trigger);
     assert.deepEqual(selected, ["es"], "dismissing must preserve the saved language");
     await click(trigger);
     assert.equal(
@@ -441,7 +328,7 @@ test("disabled language combobox cannot open or change selection", async () => {
   );
   try {
     await click(view.container.querySelector("button")!);
-    assert.equal(document.querySelector("[cmdk-input]"), null);
+    assert.equal(document.querySelector("[cmdk-input]") === null, true);
   } finally {
     await view.close();
   }
@@ -465,7 +352,7 @@ test("setting help opens its level descriptions and Escape returns focus to its 
     assert.match(content.textContent!, /Everyday conversations/);
     await key(content, "Escape");
     assert.equal(trigger.getAttribute("aria-expanded"), "false");
-    assert.equal(document.activeElement, trigger);
+    await waitForFocus(trigger);
   } finally {
     await view.close();
   }
@@ -493,7 +380,7 @@ test("page buttons navigate, Accordion toggles content and Switch preserves cont
     await act(async () => {
       pages[1].focus();
     });
-    assert.equal(document.activeElement, pages[1]);
+    await waitForFocus(pages[1]);
     await click(pages[1]);
     assert.equal(pages[1].getAttribute("aria-current"), "page");
     assert.equal(pages[0].getAttribute("aria-current"), null);
@@ -629,7 +516,7 @@ test("subtitle import uses a file button and applies pasted text only on explici
     await click(pasteButton);
     assert.deepEqual(applied, ["Manual subtitle draft"]);
     await click(tabs[0]);
-    assert.equal(view.container.querySelector("textarea"), null);
+    assert.equal(view.container.querySelector("textarea") === null, true);
     await click(tabs[1]);
     assert.equal(
       view.container.querySelector("textarea")!.value,

@@ -13,7 +13,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  macos-speech:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node apps/local-host/scripts/build-macos-speech.mjs
+      - run: node apps/local-host/scripts/build-macos-siri.mjs
+      - run: node apps/local-host/scripts/build-macos-credentials.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-speech
+          path: |
+            apps/local-host/dist/macos-speech*
+            apps/local-host/dist/macos-credentials
+          if-no-files-found: error
+
   check:
+    needs: macos-speech
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,13 +57,28 @@ jobs:
       - run: node apps/local-host/scripts/smoke-host.mjs
       - name: Install and smoke real Linux Native Host launcher
         run: |
-          node apps/local-host/scripts/install-host.mjs aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --browser chromium
-          test -f "$HOME/.config/chromium/NativeMessagingHosts/dev.immersive.language_learning.json"
-          node apps/local-host/scripts/smoke-host.mjs "$HOME/.local/share/immersive-language-learning/native-host/launch.sh"
+          node scripts/install-host.mjs aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --browser chromium
+          test -f "$HOME/.config/chromium/NativeMessagingHosts/dev.contextual.language_learning.json"
+          node apps/local-host/scripts/smoke-host.mjs "$HOME/.local/share/contextual-language-learning/native-host/launch.sh"
+          node scripts/uninstall-host.mjs --browser chromium
+          test ! -e "$HOME/.config/chromium/NativeMessagingHosts/dev.contextual.language_learning.json"
+          test ! -e "$HOME/.local/share/contextual-language-learning/native-host"
+      - name: Download macOS speech helper
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-speech
+          path: apps/local-host/dist
       - name: Package and verify release archives
+        env:
+          CLL_SETUP_MODE: local
+          CLL_CHROME_EXTENSION_ID: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          CLL_EDGE_EXTENSION_ID: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          CLL_CHROMIUM_EXTENSION_ID: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         run: |
+          sudo apt-get update && sudo apt-get install -y mono-mcs libmono-system-windows-forms4.0-cil desktop-file-utils
           pnpm package:release
           (cd release-assets && sha256sum -c SHA256SUMS)
+          node apps/extension/scripts/host-setup-acceptance.mjs
       - name: Upload downloadable preview packages
         uses: actions/upload-artifact@v4
         with:
@@ -57,6 +91,8 @@ jobs:
     name: Windows Host install and binary stdio
     runs-on: windows-latest
     steps:
+      - name: Allow repository paths beyond the Windows 260-character limit
+        run: git config --system core.longpaths true
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
         with:
@@ -69,18 +105,142 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - name: Probe experimental local Narrator backend (synthesis requires installed compatible voices)
+        run: node --import tsx apps/local-host/scripts/windows-narrator-smoke.ts
+      - name: Build local graphical setup ZIP
+        run: node scripts/package-host-setup.mjs --extension-id aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      - name: Exercise packaged Windows setup
+        run: node apps/extension/scripts/host-setup-acceptance.mjs
       - run: node apps/local-host/scripts/smoke-host.mjs
       - name: Register and exercise real Windows Native Host executable
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           try {
-            node apps/local-host/scripts/install-host.mjs aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --browser chrome
+            node scripts/install-host.mjs aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --browser chrome
             if ($LASTEXITCODE -ne 0) { throw 'Windows Host installer failed' }
-            $launcher = Join-Path $env:LOCALAPPDATA 'Immersive Learning\native-host\native-host.exe'
+            $launcher = Join-Path $env:LOCALAPPDATA 'Contextual Language Learning\native-host\native-host.exe'
             if (!(Test-Path -LiteralPath $launcher)) { throw 'Native Host .exe not created' }
             node apps/local-host/scripts/smoke-host.mjs "$launcher"
             if ($LASTEXITCODE -ne 0) { throw 'Windows Native Host stdio smoke failed' }
+            node scripts/uninstall-host.mjs --browser chrome
+            if ($LASTEXITCODE -ne 0) { throw 'Windows Host uninstall failed' }
+            if (Test-Path -LiteralPath $launcher) { throw 'Windows Host launcher remains after uninstall' }
           } finally {
-            reg.exe delete 'HKCU\Software\Google\Chrome\NativeMessagingHosts\dev.immersive.language_learning' /f | Out-Null
+            node scripts/uninstall-host.mjs --browser chrome
+            if ($LASTEXITCODE -ne 0) { throw 'Windows Host cleanup failed' }
           }
+
+  macos-host:
+    name: macOS Host install and native stdio
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm build
+      - name: Build local graphical setup ZIP
+        run: node scripts/package-host-setup.mjs --extension-id aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      - name: Exercise packaged macOS setup
+        run: node apps/extension/scripts/host-setup-acceptance.mjs
+      - name: Register and exercise macOS Native Host launcher
+        run: |
+          node scripts/install-host.mjs aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --browser edge
+          test -f "$HOME/Library/Application Support/Microsoft Edge/NativeMessagingHosts/dev.contextual.language_learning.json"
+          node apps/local-host/scripts/smoke-host.mjs "$HOME/Library/Application Support/Contextual Language Learning/native-host/launch.sh"
+          node scripts/uninstall-host.mjs --browser edge
+          test ! -e "$HOME/Library/Application Support/Microsoft Edge/NativeMessagingHosts/dev.contextual.language_learning.json"
+          test ! -e "$HOME/Library/Application Support/Contextual Language Learning/native-host"
+
+  ios:
+    name: iOS build and tests (${{ matrix.device }})
+    runs-on: macos-26
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Each skipped test covers a layout the device does not have, and runs on the other one.
+          - device: iPhone 17
+            id: iphone
+            other-device-tests: >-
+              testFloatingSearchKeyboardKeepsReaderContentFullHeight
+              testNativeReaderToolbarSurvivesRepeatedSidebarToggles
+              testOpeningMaterialKeepsLibraryRowAndSectionStable
+              testPortraitVideoStacksWithLibrarySidebarCollapsed
+              testSidebarSelectionContrastAndSettingsWidthInBothAppearances
+          - device: iPad Pro 11-inch (M5)
+            id: ipad
+            other-device-tests: testCompactLibraryReturnsToSingleRowAndResumesReading
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The app's build phase fingerprints the bundled contract against these sources.
+      - run: pnpm install --no-frozen-lockfile
+      - run: node apps/ios/scripts/build-contract.mjs --check
+      - name: Build app and tests
+        env:
+          DESTINATION: platform=iOS Simulator,name=${{ matrix.device }},OS=latest
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild build-for-testing \
+            -project apps/ios/ContextualLearning.xcodeproj \
+            -scheme ContextualLearning \
+            -destination "$DESTINATION" \
+            -derivedDataPath "$RUNNER_TEMP/ios-build" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            CODE_SIGNING_ALLOWED=NO | xcbeautify --renderer github-actions
+      - name: Run unit and UI tests
+        env:
+          DESTINATION: platform=iOS Simulator,name=${{ matrix.device }},OS=latest
+          OTHER_DEVICE_TESTS: ${{ matrix.other-device-tests }}
+        run: |
+          set -o pipefail
+          # On CI simulators iOS cannot resolve a file chosen in the system picker
+          # (NSFileProviderErrorDomain -1005) and gives the app an empty list. Run this test
+          # locally before a release; see apps/ios/README.md.
+          skip=("-skip-testing:ContextualLearningUITests/ReaderLiveTests/testImportsJSONThroughSystemFilesPicker")
+          for test in $OTHER_DEVICE_TESTS; do
+            skip+=("-skip-testing:ContextualLearningUITests/ReaderLiveTests/$test")
+          done
+          # UI tests need the on-screen keyboard.
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          xcodebuild test-without-building \
+            -project apps/ios/ContextualLearning.xcodeproj \
+            -scheme ContextualLearning \
+            -destination "$DESTINATION" \
+            -derivedDataPath "$RUNNER_TEMP/ios-build" \
+            -resultBundlePath "$RUNNER_TEMP/ios-tests.xcresult" \
+            -parallel-testing-enabled NO \
+            -collect-test-diagnostics never \
+            "${skip[@]}" \
+            CODE_SIGNING_ALLOWED=NO | tee "$RUNNER_TEMP/ios-tests.log" \
+            | xcbeautify --renderer github-actions
+      - name: Export screenshots
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -d "$RUNNER_TEMP/ios-tests.xcresult" ]; then
+            xcrun xcresulttool export attachments \
+              --path "$RUNNER_TEMP/ios-tests.xcresult" \
+              --output-path "$RUNNER_TEMP/ios-screenshots"
+            # Unlike the formatted output, the raw log keeps steps and line numbers.
+            cp "$RUNNER_TEMP/ios-tests.log" "$RUNNER_TEMP/ios-screenshots/"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: ios-screenshots-${{ matrix.id }}
+          path: ${{ runner.temp }}/ios-screenshots
+          if-no-files-found: ignore
+          retention-days: 7

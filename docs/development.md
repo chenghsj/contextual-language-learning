@@ -25,6 +25,8 @@ pnpm install --frozen-lockfile
 pnpm build
 ```
 
+On Windows, some files under `docs/quality` exceed the default 260-character path limit. If cloning reports `Filename too long`, run `git config --global core.longpaths true` and clone again.
+
 ### Load the extension and connect the local service
 
 1. Open `chrome://extensions` in Chrome, or the extensions page in your browser.

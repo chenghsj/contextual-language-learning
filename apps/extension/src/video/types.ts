@@ -1,4 +1,4 @@
-import type { LearningLanguage } from "@immersive/core";
+import type { LearningLanguage } from "@contextual/core";
 
 export type PlaybackCapability = "timestampLink" | "diagnose" | "seek" | "loop" | "playbackRate";
 
@@ -15,7 +15,7 @@ export type PlaybackStatus = { currentMs?: number; message: string };
 /** Track metadata contains no caption URLs, tokens or transcript payload. */
 export type SubtitleTrackAvailability = {
   status: "available" | "unknown";
-  tracks: { language: string; kind: "manual" | "auto" }[];
+  tracks: { language: string; kind: "manual" | "auto" | "translated" }[];
 };
 
 export interface VideoAdapter {
@@ -26,7 +26,7 @@ export interface VideoAdapter {
   timestampLink?(url: string, startMs: number): string | null;
   diagnose?(url: string): Promise<PlaybackStatus>;
   /** Read-only current playback state for the optional companion view. */
-  status?(url: string): Promise<{ currentMs?: number; playing?: boolean }>;
+  status?(url: string): Promise<{ currentMs?: number; durationMs?: number; playing?: boolean }>;
   seek?(url: string, startMs: number): Promise<void>;
   /** Unbounded transport for timing inspection. */
   play?(url: string): Promise<void>;
