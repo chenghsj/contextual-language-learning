@@ -1016,6 +1016,7 @@ test("retired prompt versions cannot enter a new pipeline", () => {
     "learning-points-prompts-17",
     "learning-points-prompts-18",
     "learning-points-prompts-19",
+    "learning-points-prompts-20",
   ]) {
     assert.equal(supportsLearningPointsPromptVersion(version), false);
     assert.throws(() => learningPointsPrompts(version), /Unsupported/);
@@ -1108,6 +1109,7 @@ for (const legacy of [
   { promptVersion: "learning-points-prompts-17", qualityStrategyVersion: "program-validation-2" },
   { promptVersion: "learning-points-prompts-18", qualityStrategyVersion: "program-validation-2" },
   { promptVersion: "learning-points-prompts-19", qualityStrategyVersion: "program-validation-3" },
+  { promptVersion: "learning-points-prompts-20", qualityStrategyVersion: "program-validation-3" },
 ])
   test(`resuming ${legacy.promptVersion} retains completed batches and regenerates only unfinished teaching`, async () => {
     const root = await mkdtemp(join(tmpdir(), "cll-simple-resume-"));
@@ -1152,6 +1154,7 @@ for (const legacy of [
           languageStrategyVersion: [
             "learning-points-prompts-18",
             "learning-points-prompts-19",
+            "learning-points-prompts-20",
           ].includes(legacy.promptVersion)
             ? "learning-language-strategies-5"
             : "learning-language-strategies-4",
@@ -1216,7 +1219,11 @@ for (const legacy of [
       assert.equal(doc.execution!.previousExecution?.promptVersion, legacy.promptVersion);
       assert.equal(
         doc.execution!.previousExecution?.languageStrategyVersion,
-        ["learning-points-prompts-18", "learning-points-prompts-19"].includes(legacy.promptVersion)
+        [
+          "learning-points-prompts-18",
+          "learning-points-prompts-19",
+          "learning-points-prompts-20",
+        ].includes(legacy.promptVersion)
           ? "learning-language-strategies-5"
           : "learning-language-strategies-4",
       );

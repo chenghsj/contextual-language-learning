@@ -6,6 +6,7 @@ import {
   JobSnapshotSchema,
   currentLearningExecution,
   readableLearningExecution,
+  syncableLearningExecution,
   RETIRED_LESSON_MESSAGE,
   readLearningDocument,
   learningDocumentToMarkdown,
@@ -359,7 +360,7 @@ export class FileDocumentRepository implements DocumentRepository {
   }
 
   async save(document: LearningDocument, markdown: string): Promise<void> {
-    if (!currentLearningExecution(document.execution)) throw new Error(RETIRED_LESSON_MESSAGE);
+    if (!syncableLearningExecution(document.execution)) throw new Error(RETIRED_LESSON_MESSAGE);
     document = readLearningDocument(document);
     const id = safeId(document.id);
     await mkdir(this.root, { recursive: true, mode: 0o700 });

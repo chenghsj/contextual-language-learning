@@ -1,4 +1,9 @@
-import type { AgentSettings, JobSummary, LearningDocument } from "@contextual/core";
+import type {
+  AgentSettings,
+  GenerationRequest,
+  JobSummary,
+  LearningDocument,
+} from "@contextual/core";
 import type { StoragePorts } from "../storage/ports";
 import { runLearningPointsPipeline } from "./learning-points-pipeline";
 
@@ -8,10 +13,19 @@ export type SectionGenerator = (
   signal: AbortSignal,
 ) => Promise<unknown>;
 
+export interface ResolvedCapacity {
+  modelId: string;
+  contextWindow: number;
+  maxOutputTokens: number;
+  thinkingLevel?: AgentSettings["thinkingLevel"];
+}
+
 export interface PipelineDependencies {
   generationStrategy?: "compact-scenes-1" | "legacy";
-  /** Limit new compact jobs to the models covered by live acceptance. Saved jobs keep their plan. */
-  compactAgentFilter?: (agent: AgentSettings) => boolean;
+  /** Decide at creation whether the resolved model can hold a compact job. Saved jobs keep their plan. */
+  compactRequestFilter?: (request: GenerationRequest, model: ResolvedCapacity) => boolean;
+  /** Limit lighter automatic reasoning to agents covered by live acceptance. */
+  compactLightReasoningFilter?: (agent: AgentSettings) => boolean;
   /** Opt-in candidate experiment; selection/teaching retain the resolved level. */
   compactAutomaticReasoning?: "low";
   /** Separate opt-in experiment for automatic selection only; teaching/review stay pinned. */

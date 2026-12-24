@@ -217,6 +217,9 @@ TEACHING_LANGUAGE_CHECKS.it =
   "ITALIAN PRONOUN ATTACHMENT: Explain the exact imperative-plus-pronoun form in the source. For the short imperatives di’, da’, fa’, sta’, va’, the pronoun's initial consonant generally doubles, but gli and combinations beginning with gli do not: digli/diglielo, not diggli. A local mi combination gives -mmi; never claim every attached pronoun becomes -mm-. Do not require a general morphology lesson when a local meaning suffices.";
 TEACHING_LANGUAGE_CHECKS.vi =
   "VIETNAMESE CALLING: Goi/gọi can mean calling out or contacting; without explicit evidence it does not assert a telephone, a chance encounter, stopping someone or cancellation of an intended action. Preserve the timing of an intended action and describe only the events established in this source, including in its title.";
+// These checks are already short source-meaning and morphology rules, not case lists.
+for (const language of ["ko", "id", "th", "pt"] as const)
+  TEACHING_LANGUAGE_CHECKS[language] = LANGUAGE_CHECKS[language];
 TEACHING_LANGUAGE_CHECKS.ja +=
   " JAPANESE OMITTED ROLES: A sentence-initial name separated by a comma may be a vocative addressing someone, rather than the grammatical subject or topic of the following predicate. Do not turn it into an asserted subject in a scene summary, translation or explanation without evidence. Describe the question's topic without attributing its action to the named person; preserve an unresolved vocative/topic role explicitly when needed. A following quoted utterance also does not establish who originally said it. Comma punctuation and adjacent unlabelled turns are not speaker labels.";
 

@@ -1,8 +1,19 @@
 # 程度適切學習重點：目前 Prompt 規格
 
-日期：2026-10-14。提示詞 `learning-points-prompts-14`；工作流程 `learning-points-v7-1`；教材 V7、checkpoint V5、Host 協定 12。
+日期：2026-12-24。提示詞 `learning-points-prompts-21`；工作流程 `learning-points-v7-1`；教材 V7、checkpoint V5、Host 協定 12。
 
 相同 V7 結構與語言策略下，prompts-12／13 的完成教材仍可讀取，不重寫原檔。續跑舊任務時先驗證固定來源、模型與分組，再將未完成部分轉入 prompts-14；保留完成批次、已取得用量與 previousExecution。其他不相容身份仍要求重新生成。自訂 Prompt 的 custom-v1 流程獨立保留。
+
+## 目前流程（prompts-21）
+
+- 新任務預設使用 `compact-scenes-1`：選材後逐場景教學，再對照原文做一次語意審查；有修補時另做一次完整複查。這適用於所有服務、模型與推理設定，不再限於 Antigravity `gemini-3.8-flash` 的自動推理。
+- 模型的上下文少於 100,000、輸出上限少於 16,000 tokens，或字幕長到選材階段放不下時，改用下方可拆批的流程。該流程只有程式驗證，**沒有語意審查**。判斷在建立任務、任何模型呼叫之前完成，見 [`runtime-policy.ts`](../apps/local-host/src/generation/runtime-policy.ts)。
+- 只有已實測的 `gemini-3.8-flash` 自動推理會把候選與選材降為 low；其他模型各階段都使用自己的推理強度。
+- 審查發現無法修補的錯誤，或複查仍有錯誤時，教材不會發布，checkpoint 會保留。
+- 教學階段使用精簡的 TEACHING_LANGUAGE_CHECKS，目前涵蓋日、韓、西、法、義、葡、印尼、泰、越語。
+- 既有任務依建立時的流程續跑。prompts-20 的教材仍可讀取、匯入及備份至 Google Drive。
+
+擴大範圍後只有離線測試，尚未以其他模型實際生成驗收。以下保留 prompts-14 起的可拆批流程規格。
 
 ## 組裝與執行
 

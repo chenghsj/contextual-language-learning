@@ -154,13 +154,20 @@ export class JobManager {
       // This gate applies only at creation; recovery always uses the saved execution.
       if (
         this.deps.generationStrategy === "compact-scenes-1" &&
-        (this.deps.compactAgentFilter?.(request.agent) ?? true)
+        (this.deps.compactRequestFilter?.(request, {
+          modelId: resolved.agent.modelId,
+          contextWindow: resolved.contextWindow,
+          maxOutputTokens: resolved.maxOutputTokens,
+          thinkingLevel: resolved.agent.thinkingLevel,
+        }) ??
+          true)
       ) {
         job.execution.generationStrategyVersion = "compact-scenes-1";
         job.execution.compactQualityVersion = COMPACT_QUALITY_STRATEGY_VERSION;
         if (
           (this.deps.compactAutomaticReasoning || this.deps.compactAutomaticSelectionReasoning) &&
-          request.agent.thinkingLevel === undefined
+          request.agent.thinkingLevel === undefined &&
+          (this.deps.compactLightReasoningFilter?.(request.agent) ?? true)
         ) {
           const light = await (this.deps.resolveModel ?? resolvePiModel)({
             ...request.agent,
@@ -324,7 +331,11 @@ export class JobManager {
       ) {
         // A crash may leave the canonical lesson saved before the completed status.
         // Finish that commit under its original identity instead of changing the saved lesson.
-        if (job.learningPlan.batches.length && job.learningPlan.batches.every(b => b.result)) {
+        if (
+          job.compactPlan
+            ? job.compactPlan.scenes?.length && job.compactPlan.scenes.every(s => s.result)
+            : job.learningPlan.batches.length && job.learningPlan.batches.every(b => b.result)
+        ) {
           const saved = await this.storage.documents.get(jobId);
           if (saved) {
             if (

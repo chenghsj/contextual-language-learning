@@ -10,20 +10,30 @@ import {
 } from "@contextual/core";
 import { lessonResources, resolvePiModel } from "../agents/pi";
 import { learningPointsPrompts, initialLearningPointsBudget } from "./learning-points-prompts";
+import { supportsReviewedGeneration } from "./runtime-policy";
 import { customNodePrompt, planCustomJob } from "./custom-pipeline";
 
 /** No inference or job creation: estimate known input without predicting model output. */
 export async function estimateGenerationInput(
   request: GenerationRequest | CustomGenerationRequest,
   runtime?: ModelRuntime,
-  strategy: "legacy" | "compact-scenes-1" = "legacy",
+  strategy: "runtime" | "legacy" | "compact-scenes-1" = "legacy",
 ) {
   const promptFactory = learningPointsPrompts();
-  const pointsCandidatePrompt =
-    strategy === "compact-scenes-1"
-      ? promptFactory.compactCandidatePrompt
-      : promptFactory.pointsCandidatePrompt;
   const resolved = await resolvePiModel(request.agent, runtime);
+  const compact =
+    strategy === "runtime"
+      ? !("kind" in request) &&
+        supportsReviewedGeneration(request, {
+          modelId: resolved.modelId,
+          contextWindow: resolved.contextWindow,
+          maxOutputTokens: resolved.maxOutputTokens,
+          thinkingLevel: resolved.agent.thinkingLevel,
+        })
+      : strategy === "compact-scenes-1";
+  const pointsCandidatePrompt = compact
+    ? promptFactory.compactCandidatePrompt
+    : promptFactory.pointsCandidatePrompt;
   const custom = "kind" in request;
   const prompts = custom
     ? (() => {

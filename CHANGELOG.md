@@ -4,6 +4,8 @@ Notable user-facing changes to AI-powered Contextual Language Learning are recor
 
 ## [Unreleased]
 
+- Review generated lessons against the source subtitles with every sufficiently large model and reasoning setting, not only automatic Gemini 3.8 Flash. Generation takes longer and uses more tokens; a lesson with errors that cannot be repaired is not published. Small models and very long transcripts still use the unreviewed pipeline.
+- Apply the existing Korean, Indonesian, Thai and Portuguese accuracy rules while writing explanations.
 - Rename the product to AI-powered Contextual Language Learning and update its video-based, contextual-learning descriptions across extension metadata, UI and documentation.
 - Use Contextual Language Learning in Drive sign-in pages, Native Host descriptions, release titles and download filenames; migrate local data to the new folders while retaining recovery copies, read legacy Drive metadata and copy existing Keychain credentials on use. Reinstall the local service for the new Native Host registration.
 

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { pointsFixture } from "../../../../packages/core/test/learning-points-fixture";
 import {
+  learningPointsPrompts,
   pointsCandidatePrompt,
   pointsTeachingPrompt,
   supportsLearningPointsPromptVersion,
@@ -372,5 +373,24 @@ test("teaching and repair preserve translation actors, complete citations and qu
     assert.match(prompt, /valid alternative form under the stated conditions/);
     assert.match(prompt, /from the complete predicate, not only its auxiliary/);
     assert.match(prompt, /explicitly explain this instance and omit the universal claim/);
+  }
+});
+
+test("languages with verified checks receive them while teaching, not only during selection", () => {
+  const f = pointsFixture();
+  for (const [language, level, rule] of [
+    ["ko", "4", /does not establish requester, reporter, addressee or beneficiary/],
+    ["id", "B1", /retain exact source spelling/],
+    ["th", "B1", /requests help/],
+    ["pt", "B1", /not the pluperfect/],
+  ] as const) {
+    const request = {
+      ...f.request,
+      profile: { ...f.request.profile, targetLanguage: language, level },
+    };
+    const teaching = pointsTeachingPrompt(request, f.input, 8192);
+    const reviewedScene = learningPointsPrompts().completeScenePrompt(request, f.input.scene, 8192);
+    assert.match(teaching, rule);
+    assert.match(reviewedScene, rule);
   }
 });

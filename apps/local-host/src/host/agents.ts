@@ -36,7 +36,7 @@ export async function handleAgentRequest(
       reply({
         id: request.id,
         type: "generationEstimate",
-        estimate: await estimateGenerationInput(request.payload),
+        estimate: await estimateGenerationInput(request.payload, undefined, "runtime"),
       });
       return true;
     case "health": {

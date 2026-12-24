@@ -106,6 +106,7 @@ for (const [prompt, language, quality] of [
   ["17", "4", "program-validation-2"],
   ["18", "5", "program-validation-2"],
   ["19", "5", "program-validation-3"],
+  ["20", "5", "program-validation-3"],
 ])
   add("historical-prompts-" + prompt, d => {
     d.execution!.promptVersion = "learning-points-prompts-" + prompt;

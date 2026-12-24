@@ -95,12 +95,12 @@ App / generation-session
   → host-client → background generation-controller
   → Native Host dispatcher → host/generation
   → GenerationQueue → JobManager
-  → runGenerationPipeline → runLearningPointsPipeline
+  → runGenerationPipeline → runCompactScenePipeline / runLearningPointsPipeline
   → Pi SDK / 共用驗證 / File repositories
   → publication / optional backup → Reader
 ```
 
-目前 [`generation/pipeline.ts`](../apps/local-host/src/generation/pipeline.ts) 唯一轉入 [`learning-points-pipeline.ts`](../apps/local-host/src/generation/learning-points-pipeline.ts)。 後者依序呼叫 `learning-candidates.ts`、`learning-selection.ts`、`learning-teaching.ts`，透過 `learning-execution.ts` 共用固定模型、用量記錄及序列化 checkpoint 寫入；`generation/legacy/` 保留歷史品質審查工具，當前流程不引用它們。舊 `scene-pipeline.ts` 已不在目前工作目錄。prompts-14 使用完整教學生成與程式驗證，沒有固定的 AI 品質審查／修補／複查三段模型流程；不可靠的選填讀音由本地處理省略。
+目前 [`generation/pipeline.ts`](../apps/local-host/src/generation/pipeline.ts) 依任務建立時固定的計畫分流：容量足夠的模型使用含原文語意審查的 [`compact-pipeline.ts`](../apps/local-host/src/generation/compact-pipeline.ts)，其餘使用可拆批的 [`learning-points-pipeline.ts`](../apps/local-host/src/generation/learning-points-pipeline.ts)，條件見 [`runtime-policy.ts`](../apps/local-host/src/generation/runtime-policy.ts)。後者依序呼叫 `learning-candidates.ts`、`learning-selection.ts`、`learning-teaching.ts`，透過 `learning-execution.ts` 共用固定模型、用量記錄及序列化 checkpoint 寫入；`generation/legacy/` 保留歷史品質審查工具，當前流程不引用它們。舊 `scene-pipeline.ts` 已不在目前工作目錄。可拆批流程自 prompts-14 起使用完整教學生成與程式驗證，沒有固定的 AI 品質審查／修補／複查三段模型流程；不可靠的選填讀音由本地處理省略。
 
 ## 4. 教材資料與閱讀模型
 

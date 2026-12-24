@@ -1,7 +1,7 @@
 {
   "contractVersion": 1,
-  "sourceHash": "51a2d3abd418740c7763da4e1d48db8a84c1687f862d6990c4082031a9037928",
-  "bundleHash": "7a1239329124bb31594c476f328178408a82d78250e5587e2c68fd2ff1941140",
+  "sourceHash": "001a16883a3fdefbe7e7a829e9e684fe6dd49cbe41a909bddd6f7143816162c0",
+  "bundleHash": "320f31563430781408cddcc4a58611f953812e7ef250cdcd14054a5fb49c1ea0",
   "inputs": [
     "apps/extension/src/lib/time-display.ts",
     "apps/extension/src/video/loop-window.ts",

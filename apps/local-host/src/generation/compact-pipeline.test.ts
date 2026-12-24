@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxProvider } from "@earendil-works/pi-ai";
@@ -13,9 +13,10 @@ import {
 } from "@contextual/core";
 import { JobManager } from "../jobs/manager";
 import { localStoragePorts } from "../storage/file";
+import { findVideoDocument } from "../storage/video-folders";
 import type { PipelineDependencies } from "./pipeline";
 import { handleLessonRequest } from "../host/lessons";
-import { acceptedGenerationPolicy } from "./runtime-policy";
+import { acceptedGenerationPolicy, supportsReviewedGeneration } from "./runtime-policy";
 import { parseCompactJson } from "./compact-json";
 
 function renamed<T>(value: T): T {
@@ -564,7 +565,67 @@ for (const finalFailure of ["syntax", "source"] as const) {
     }
   });
 }
-test("runtime rollout selects only the live-accepted automatic model recipe", async () => {
+test("runtime rollout reviews every capable model and only lightens the live-accepted recipe", async () => {
+  const h = await harness();
+  try {
+    const requestedLevels: unknown[] = [];
+    const manager = new JobManager(
+      {
+        ...h.deps,
+        ...acceptedGenerationPolicy,
+        resolveModel: async agent => {
+          requestedLevels.push(agent.thinkingLevel);
+          // Real resolution rejects levels that a model does not offer.
+          if (agent.modelId === "no-reasoning" && agent.thinkingLevel === "low")
+            throw new Error("The selected reasoning level is unavailable for this model.");
+          return {
+            ...(await h.deps.resolveModel!(agent)),
+            agent: {
+              ...agent,
+              thinkingLevel:
+                agent.thinkingLevel ?? (agent.modelId === "no-reasoning" ? "off" : "medium"),
+            },
+          };
+        },
+      },
+      () => {},
+    );
+    for (const [agent, light, level] of [
+      [{ provider: "antigravity", modelId: "gemini-3.8-flash" }, true, "medium"],
+      [
+        { provider: "antigravity", modelId: "gemini-3.8-flash", thinkingLevel: "high" },
+        false,
+        "high",
+      ],
+      [
+        { provider: "antigravity", modelId: "gemini-3.8-flash", thinkingLevel: "low" },
+        false,
+        "low",
+      ],
+      [{ provider: "antigravity", modelId: "another-model" }, false, "medium"],
+      [{ provider: "openai", modelId: "gemini-3.8-flash" }, false, "medium"],
+      [{ provider: "openai", modelId: "no-reasoning" }, false, "off"],
+    ] as const) {
+      requestedLevels.length = 0;
+      const job = await manager.prepare(h.request.id, {
+        ...h.request,
+        id: crypto.randomUUID(),
+        agent,
+      });
+      assert.ok(job.compactPlan, agent.modelId);
+      assert.equal(job.execution!.compactQualityVersion, "compact-source-review-2");
+      assert.deepEqual(
+        job.execution!.compactReasoningPolicy,
+        light ? { version: "light-selection-1", candidate: "low", selection: "low" } : undefined,
+      );
+      assert.equal(requestedLevels.length, light ? 2 : 1);
+      assert.equal(job.execution!.effectiveThinkingLevel, level);
+    }
+  } finally {
+    await rm(h.root, { recursive: true, force: true });
+  }
+});
+test("a non-accepted model completes and records the source review at its own reasoning level", async () => {
   const h = await harness();
   try {
     const manager = new JobManager(
@@ -578,39 +639,90 @@ test("runtime rollout selects only the live-accepted automatic model recipe", as
       },
       () => {},
     );
-    for (const agent of [
-      { provider: "antigravity", modelId: "gemini-3.8-flash" },
-      { provider: "antigravity", modelId: "another-model" },
-      { provider: "openai", modelId: "gemini-3.8-flash" },
-      { provider: "antigravity", modelId: "gemini-3.8-flash", thinkingLevel: "high" as const },
-      { provider: "antigravity", modelId: "gemini-3.8-flash", thinkingLevel: "low" as const },
-    ]) {
-      const job = await manager.prepare(h.request.id, {
-        ...h.request,
-        id: crypto.randomUUID(),
-        agent,
-      });
-      const selected =
-        agent.provider === "antigravity" &&
-        agent.modelId === "gemini-3.8-flash" &&
-        agent.thinkingLevel === undefined;
-      assert.equal(!!job.compactPlan, selected);
-      assert.equal(
-        job.execution!.compactQualityVersion,
-        selected ? "compact-source-review-2" : undefined,
-      );
-      assert.deepEqual(
-        job.execution!.compactReasoningPolicy,
-        selected
-          ? {
-              version: "light-selection-1",
-              candidate: "low",
-              selection: "low",
-            }
-          : undefined,
-      );
-      assert.equal(job.execution!.effectiveThinkingLevel, agent.thinkingLevel ?? "medium");
-    }
+    const doc = await manager.start(h.request.id, h.request);
+    assert.ok(doc.execution!.calls.some(call => call.step === "reconciliation"));
+    assert.ok(doc.execution!.calls.every(call => call.effectiveThinkingLevel === "medium"));
+    assert.ok(doc.execution!.qualityReports!.every(report => report.reviewed));
+  } finally {
+    await rm(h.root, { recursive: true, force: true });
+  }
+});
+test("models or transcripts that cannot hold a reviewed job keep the splitting pipeline", async () => {
+  const h = await harness();
+  try {
+    const capacity = { modelId: "any", contextWindow: 128000, maxOutputTokens: 32000 };
+    assert.equal(supportsReviewedGeneration(h.request, capacity), true);
+    assert.equal(
+      supportsReviewedGeneration(h.request, { ...capacity, contextWindow: 32768 }),
+      false,
+    );
+    assert.equal(
+      supportsReviewedGeneration(h.request, { ...capacity, maxOutputTokens: 8192 }),
+      false,
+    );
+    // Must decide before any paid call, without throwing for the smallest local models.
+    assert.equal(
+      supportsReviewedGeneration(h.request, {
+        ...capacity,
+        contextWindow: 1024,
+        maxOutputTokens: 512,
+      }),
+      false,
+    );
+    // A Japanese film fits only when each character is counted as roughly one token.
+    const long = {
+      ...h.request,
+      cues: Array.from({ length: 3000 }, (_, i) => ({
+        id: `cue-long-${i}`,
+        startMs: i * 1000,
+        endMs: i * 1000 + 900,
+        originalText: "先生からもらったノートに毎日思いついたことを書いてるんだ。",
+      })),
+    };
+    assert.equal(supportsReviewedGeneration(long, capacity), false);
+    assert.equal(supportsReviewedGeneration(long, { ...capacity, contextWindow: 1_048_576 }), true);
+    const manager = new JobManager(
+      {
+        ...h.deps,
+        ...acceptedGenerationPolicy,
+        resolveModel: async agent => ({
+          ...(await h.deps.resolveModel!(agent)),
+          contextWindow: 32768,
+          maxOutputTokens: 8192,
+        }),
+      },
+      () => {},
+    );
+    const job = await manager.prepare(h.request.id, h.request);
+    assert.equal(job.compactPlan, undefined);
+    assert.equal(job.execution!.generationStrategyVersion, undefined);
+  } finally {
+    await rm(h.root, { recursive: true, force: true });
+  }
+});
+test("a prompt update finishes a saved reviewed lesson without relabelling or paid replay", async () => {
+  const h = await harness();
+  try {
+    await h.manager.start(h.request.id, h.request);
+    const done = (await h.storage.jobs.get(h.request.id))!;
+    const saved = (await h.storage.documents.get(h.request.id))!;
+    // Simulate the previous release crashing between saving the lesson and completing its job.
+    const promptVersion = "learning-points-prompts-20";
+    const old = { ...saved, execution: { ...saved.execution!, promptVersion } };
+    const path = (await findVideoDocument(h.root, h.request.id))!;
+    await writeFile(path, JSON.stringify(old));
+    const execution = { ...done.execution!, promptVersion };
+    await h.storage.jobs.update(h.request.id, j => ({
+      ...j,
+      execution,
+      summary: { ...j.summary, status: "failed", documentId: undefined, execution },
+    }));
+    h.deps.generateText = async () => {
+      throw new Error("must reuse the saved lesson");
+    };
+    const resumed = await new JobManager(h.deps, () => {}).resume(h.request.id, h.request.id);
+    assert.equal(resumed.execution!.promptVersion, promptVersion);
+    assert.equal((await h.storage.jobs.get(h.request.id))!.summary.status, "completed");
   } finally {
     await rm(h.root, { recursive: true, force: true });
   }

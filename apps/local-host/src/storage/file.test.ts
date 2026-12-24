@@ -107,6 +107,7 @@ test("compatible completed V7 lessons remain readable across prompt changes with
       "learning-points-prompts-17",
       "learning-points-prompts-18",
       "learning-points-prompts-19",
+      "learning-points-prompts-20",
     ]) {
       const id = randomUUID(),
         folder = join(root, "videos", promptVersion);
@@ -116,15 +117,18 @@ test("compatible completed V7 lessons remain readable across prompt changes with
         execution: {
           ...document.execution!,
           promptVersion,
-          qualityStrategyVersion:
-            promptVersion === "learning-points-prompts-19"
-              ? "program-validation-3"
-              : ["learning-points-prompts-17", "learning-points-prompts-18"].includes(promptVersion)
-                ? "program-validation-2"
-                : "learning-quality-1",
+          qualityStrategyVersion: [
+            "learning-points-prompts-19",
+            "learning-points-prompts-20",
+          ].includes(promptVersion)
+            ? "program-validation-3"
+            : ["learning-points-prompts-17", "learning-points-prompts-18"].includes(promptVersion)
+              ? "program-validation-2"
+              : "learning-quality-1",
           languageStrategyVersion: [
             "learning-points-prompts-18",
             "learning-points-prompts-19",
+            "learning-points-prompts-20",
           ].includes(promptVersion)
             ? "learning-language-strategies-5"
             : "learning-language-strategies-4",

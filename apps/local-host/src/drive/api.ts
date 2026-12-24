@@ -2,8 +2,8 @@ import { customDuplicateKey } from "../custom-duplicates";
 import { createHash, randomBytes } from "node:crypto";
 import {
   readLearningDocument,
-  currentLearningExecution,
-  LEARNING_POINTS_PROMPT_VERSION,
+  SYNCABLE_PROMPT_VERSIONS,
+  syncableLearningExecution,
   LEARNING_POINTS_WORKFLOW_VERSION,
   LANGUAGE_STRATEGY_VERSION,
   LEVEL_STRATEGY_VERSION,
@@ -47,7 +47,7 @@ export function isLearningDriveFile(file: Pick<DriveFile, "appProperties">): boo
   const p = normalizeDriveFile(file).appProperties;
   return (
     p?.contextualSchemaVersion === "7" &&
-    p.contextualPromptVersion === LEARNING_POINTS_PROMPT_VERSION &&
+    SYNCABLE_PROMPT_VERSIONS.includes(p.contextualPromptVersion) &&
     p.contextualWorkflowVersion === LEARNING_POINTS_WORKFLOW_VERSION &&
     p.contextualLanguageStrategyVersion === LANGUAGE_STRATEGY_VERSION &&
     p.contextualLevelStrategyVersion === LEVEL_STRATEGY_VERSION &&
@@ -57,7 +57,11 @@ export function isLearningDriveFile(file: Pick<DriveFile, "appProperties">): boo
 const learningVersionQuery = () =>
   [
     propertyMatch("contextualSchemaVersion", "7"),
-    propertyMatch("contextualPromptVersion", LEARNING_POINTS_PROMPT_VERSION),
+    "(" +
+      SYNCABLE_PROMPT_VERSIONS.map(version =>
+        propertyMatch("contextualPromptVersion", version),
+      ).join(" or ") +
+      ")",
     propertyMatch("contextualWorkflowVersion", LEARNING_POINTS_WORKFLOW_VERSION),
     propertyMatch("contextualLanguageStrategyVersion", LANGUAGE_STRATEGY_VERSION),
     propertyMatch("contextualLevelStrategyVersion", LEVEL_STRATEGY_VERSION),
@@ -554,7 +558,7 @@ export async function publishDriveDocument(
   }
   const account = (await ports.accounts()).find(item => item.id === accountId);
   if (!account) throw new Error("Google Drive 帳號尚未連線");
-  if (!currentLearningExecution(document.execution)) throw new Error(RETIRED_LESSON_MESSAGE);
+  if (!syncableLearningExecution(document.execution)) throw new Error(RETIRED_LESSON_MESSAGE);
   const fingerprint = sourceKey(document.source, document.cues);
   const folderId = await ports.folder(accountId, document);
   const properties = {
@@ -817,7 +821,7 @@ export async function getDriveDocument(
   if (
     !raw ||
     typeof raw !== "object" ||
-    !currentLearningExecution((raw as { execution?: unknown }).execution)
+    !syncableLearningExecution((raw as { execution?: unknown }).execution)
   )
     throw new Error(RETIRED_LESSON_MESSAGE);
   const document = readLearningDocument(raw);
