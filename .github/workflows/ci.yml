@@ -245,7 +245,7 @@ jobs:
           xcrun simctl bootstatus "$DEVICE" -b
           xcrun simctl spawn "$DEVICE" log show --last 45m --style compact --predicate \
             'process == "ContextualLearning" AND subsystem IN {"com.apple.FileProvider", "com.apple.DocumentManager"}' \
-            > "$RUNNER_TEMP/ios-screenshots/file-picker.log"
+            | tee "$RUNNER_TEMP/ios-screenshots/file-picker.log"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
