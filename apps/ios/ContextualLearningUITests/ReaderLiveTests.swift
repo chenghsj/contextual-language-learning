@@ -28,9 +28,8 @@ final class ReaderLiveTests: XCTestCase {
         let before = reader.frame
         let lowerReview = app.buttons["review-cue-2"]
         XCTAssertTrue(lowerReview.isHittable)
-        let visibleText = CGRect(
-            x: lowerReview.frame.minX, y: lowerReview.frame.minY,
-            width: 60, height: lowerReview.frame.height)
+        // iPadOS chooses where the keyboard floats; the leading control stays clear of it.
+        let visibleText = app.buttons["speak-row-cue-2"].frame
         let beforeInk = try darkPixels(XCUIScreen.main.screenshot(), in: visibleText, app: app)
         XCTAssertGreaterThan(beforeInk, 50)
         let search = app.searchFields.firstMatch

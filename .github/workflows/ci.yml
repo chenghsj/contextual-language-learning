@@ -234,6 +234,18 @@ jobs:
             # Unlike the formatted output, the raw log keeps steps and line numbers.
             cp "$RUNNER_TEMP/ios-tests.log" "$RUNNER_TEMP/ios-screenshots/"
           fi
+      # The system file picker runs outside the app, so only this log explains its failures.
+      - name: Export file picker log
+        if: ${{ failure() }}
+        continue-on-error: true
+        env:
+          DEVICE: ${{ matrix.device }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/ios-screenshots"
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl spawn "$DEVICE" log show --last 45m --style compact --predicate \
+            'process CONTAINS "DocumentManager" OR process == "ContextualLearning" OR process == "fileproviderd"' \
+            > "$RUNNER_TEMP/ios-screenshots/file-picker.log"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
