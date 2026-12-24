@@ -166,7 +166,7 @@ try {
     });
     assert.equal(
       providers.providers.length,
-      43,
+      45,
       "Host exposes all bundled providers plus Antigravity",
     );
     assert.deepEqual(
