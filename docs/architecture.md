@@ -147,17 +147,17 @@ Viewer 阻擋 raw HTML、可執行連結與遠端圖片。重新生成建立新�
 
 ## 7. 儲存與同步
 
-| 資料               | 保存位置／責任                                                                                |
-| ------------------ | --------------------------------------------------------------------------------------------- |
-| 介面與生成偏好     | `chrome.storage.local` 的 `preferencesV2`，由 store 驗證、訂閱並排序寫入                      |
-| 大型來源／建立草稿 | IndexedDB `cll-drafts`；不含憑證，字幕草稿管理影片／語言及過期回覆                            |
-| 學習位置           | 瀏覽器的 `contextualStudyV5:<documentId>`；保留的名稱不代表教材版本                           |
-| 標準教材／任務     | `~/Documents/Contextual Language Learning/data-v7/`，含影片資料夾、`jobs/`、`lesson-records/` |
-| 自訂內容           | `~/Documents/Contextual Language Learning/custom-v1/`，含 `metadata.json`／`content.md`       |
-| AI 憑證            | OS 對應 app config root 下的 `pi/auth.json`，與其他 CLI 認證分開                              |
-| Google 憑證        | `drive/oauth.ts`／`keychain-credentials.ts` 管理，與 AI 憑證分開                              |
-| 選用副本           | 使用者核准資料夾中的 JSON／Markdown                                                           |
-| 選用遠端備份       | Google Drive，由 Host 管理帳號、修訂、checksum、上傳及還原                                    |
+| 資料               | 保存位置／責任                                                                                                                   |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| 介面與生成偏好     | `chrome.storage.local` 的 `preferencesV2`，由 store 驗證、訂閱並排序寫入                                                         |
+| 大型來源／建立草稿 | IndexedDB `cll-drafts`；不含憑證，字幕草稿管理影片／語言及過期回覆                                                               |
+| 學習位置           | 瀏覽器的 `contextualStudyV5:<documentId>`；保留的名稱不代表教材版本                                                              |
+| 標準教材／任務     | `~/Documents/Contextual Language Learning/data-v7/`，含影片資料夾、`jobs/`、`lesson-records/`                                    |
+| 自訂內容           | `~/Documents/Contextual Language Learning/custom-v1/`，含 `documents/`（`metadata.json`／`content.md`）、`jobs/`、`job-records/` |
+| AI 憑證            | OS 對應 app config root 下的 `pi/auth.json`，與其他 CLI 認證分開                                                                 |
+| Google 憑證        | `drive/oauth.ts`／`keychain-credentials.ts` 管理，與 AI 憑證分開                                                                 |
+| 選用副本           | 使用者核准資料夾中的 JSON／Markdown                                                                                              |
+| 選用遠端備份       | Google Drive，由 Host 管理帳號、修訂、checksum、上傳及還原                                                                       |
 
 列表列舉影片資料夾時會一併保留檔案路徑，直接讀取與驗證教材，避免每份文件再次搜尋全部資料夾。排序、上限及重複 ID 的錯誤保持一致。內容損壞的檔案會略過，並在 `lessons`／`customDocuments` 回覆的 `unreadable` 列出 ID，由內容庫提示；直接讀取該檔仍會報錯，權限或磁碟錯誤仍使整個列表失敗。目前仍讀取完整教材，尚未建立持久摘要索引。
 
@@ -166,6 +166,17 @@ Viewer 阻擋 raw HTML、可執行連結與遠端圖片。重新生成建立新�
 [`document-sync.ts`](../apps/local-host/src/storage/document-sync.ts) 依同一 repository 的文件 ID 序列化校正、發布、備份、還原及歷史清除等完整操作；不同文件可各自進行。校正先保存本機，遠端失敗回報警告，不回滾教材。發布 journal 記錄可替換檔案雜湊，獨立編輯的副本視為衝突；備份狀態包含 revision 與 account，舊上傳不能代表新修訂已同步。
 
 保證限於共享 Host／repository 的程序內邊界，不提供不同瀏覽器 Host 之間的全域交易鎖。清除標準任務歷史可保留教材及發布／備份所需的精簡紀錄。
+
+**清除自訂任務。** 只接受 completed／failed／cancelled；running、queued、waiting 逐筆列入回覆的 `failed`，不影響同批其他任務。`FileCustomRepository.deleteHistory` 刪除 `jobs/<id>.json` 及中斷寫入留下的暫存副本，因此 prompt、來源、節點輸出與未存檔的最終結果都會移除，之後不能續跑或重試保存。已完成的任務先寫入 `job-records/<id>.json`，只含 `id`、`status`、`backup`；未完成的任務不留紀錄。各功能的依賴如下：
+
+| 功能                       | 清除後的資料來源                                                                             |
+| -------------------------- | -------------------------------------------------------------------------------------------- |
+| 備份續傳、重試、更換帳號   | 內容取自文件，帳號與狀態取自 `job-records/`；刪除本機文件時保留紀錄，從 Drive 還原後仍可沿用 |
+| 本機副本                   | 內容與目的地取自文件。發布狀態只供任務列表顯示，清除後不再保存                               |
+| 重新生成連結、重複內容檢查 | 取自文件本身的 `previousDocumentId` 與 request                                               |
+| 重試保存、續跑             | 需要完整 checkpoint，清除後不再提供                                                          |
+
+文件的 `metadata.json` 自帶 prompt 與來源，清除任務不會改動它；要移除這份內容需刪除文件。舊版只在任務檔標記 `historyHidden`。使用者當時已確認刪除，所以 `CustomJobManager.list` 會依相同規則完成刪除（含當時隱藏的 waiting 任務）；仍在執行者保持隱藏，失敗則於下次列出任務時重試。新版不再寫入 `historyHidden`，schema 保留欄位只為讀取舊檔。
 
 ## 8. 外部整合與安全邊界
 

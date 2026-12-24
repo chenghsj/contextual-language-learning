@@ -4,6 +4,7 @@ Notable user-facing changes to AI-powered Contextual Language Learning are recor
 
 ## [Unreleased]
 
+- Clearing an ended custom task from history now deletes its prompt, source and generated results from disk instead of only hiding it, and keeps a small record so backups of a completed document continue. Custom tasks cleared in earlier versions are deleted the next time the task list loads.
 - Review generated lessons against the source subtitles with every sufficiently large model and reasoning setting, not only automatic Gemini 3.8 Flash. Generation takes longer and uses more tokens. Small models and very long transcripts still use the unreviewed pipeline.
 - Finish lessons whose review still reports errors and mark the affected sentences in the reader, scene favorites, the iOS app and Markdown, instead of failing the whole lesson. Resuming a lesson that previously stopped at this check completes it.
 - On iPhone and iPad, scale all reading text with the text-size setting, show every learning language by name, show saved readings for examples, put sentence controls in one row of larger targets, open the next scene from the end of the current one, and remember the translation and pronunciation choices.
