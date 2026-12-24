@@ -273,6 +273,15 @@ struct MaterialScreen: View {
 private enum ReaderColumn {
     static let outerInset: CGFloat = 10
     static let textInset: CGFloat = 12
+    static let spacing: CGFloat = 22
+    static let scrollSpace = "reader-content"
+}
+
+/// The group at the top of the reader. Deliberately not observable: with a `scrollPosition`
+/// binding, the reader froze on iPhone as soon as a new group reached the top.
+@MainActor
+private final class ReadingPosition {
+    var groupID: String?
 }
 
 /// Reading text follows both Dynamic Type and the App's own text-size setting.
@@ -323,7 +332,7 @@ struct ReaderView: View {
     let library: LibraryModel
     let speech: SpeechService
     @State private var selectedSceneID: String?
-    @State private var visibleGroupID: String?
+    @State private var readingPosition = ReadingPosition()
     @AppStorage("readerShowTranslation") private var showTranslation = true
     @AppStorage("readerShowPronunciation") private var showPronunciation = false
     @State private var playback = YouTubePlaybackModel()
@@ -339,7 +348,7 @@ struct ReaderView: View {
         ScrollViewReader { proxy in
             YouTubePlaybackLayout(playback: playback) {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 22) {
+                    LazyVStack(alignment: .leading, spacing: ReaderColumn.spacing) {
                         if let scene {
                             sceneHeader(scene)
                                 .padding(.horizontal, ReaderColumn.textInset)
@@ -364,6 +373,12 @@ struct ReaderView: View {
                                         group: group)
                                 }
                                 .id(group.id)
+                                .onGeometryChange(for: Bool.self) { proxy in
+                                    let frame = proxy.frame(in: .named(ReaderColumn.scrollSpace))
+                                    return frame.minY <= ReaderColumn.spacing && frame.maxY > 0
+                                } action: { isAtTop in
+                                    if isAtTop { remember(group, in: scene) }
+                                }
                             }
                             if let next = material.scene(after: scene.id) {
                                 nextSceneButton(next)
@@ -386,13 +401,12 @@ struct ReaderView: View {
                             .padding(.horizontal, ReaderColumn.textInset)
                         }
                     }
-                    .scrollTargetLayout()
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(ReaderColumn.outerInset)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .accessibilityIdentifier("reader-content-scroll")
-                .scrollPosition(id: $visibleGroupID, anchor: .top)
+                .coordinateSpace(name: ReaderColumn.scrollSpace)
             }
             // Apply to the layout container, not only its ScrollView: its
             // geometry clip otherwise retains a docked keyboard-sized gap.
@@ -415,20 +429,12 @@ struct ReaderView: View {
             }
             .task(id: scene?.id) {
                 guard let scene else { return }
-                let position = library.snapshot.positions[storageID]
-                let remembered = position?.sceneID == scene.id ? position?.groupID : nil
-                visibleGroupID = remembered
+                let saved = library.snapshot.positions[storageID]
+                let remembered = saved?.sceneID == scene.id ? saved?.groupID : nil
+                readingPosition.groupID = remembered
                 await library.position(
                     materialID: storageID, sceneID: scene.id, groupID: remembered)
                 if let remembered { proxy.scrollTo(remembered, anchor: .top) }
-            }
-            .onChange(of: visibleGroupID) { _, groupID in
-                guard let scene, let groupID, scene.groups.contains(where: { $0.id == groupID })
-                else { return }
-                Task {
-                    await library.position(
-                        materialID: storageID, sceneID: scene.id, groupID: groupID)
-                }
             }
             .onChange(of: selectedSceneID) { _, _ in
                 speech.stop()
@@ -436,6 +442,14 @@ struct ReaderView: View {
             }
             .onChange(of: scene?.id) { playback.close() }
             .onDisappear { speech.stop() }
+        }
+    }
+
+    private func remember(_ group: ReaderGroup, in scene: ReaderScene) {
+        guard readingPosition.groupID != group.id else { return }
+        readingPosition.groupID = group.id
+        Task {
+            await library.position(materialID: storageID, sceneID: scene.id, groupID: group.id)
         }
     }
 
@@ -511,7 +525,7 @@ struct ReaderView: View {
     private func preparePlayback() async throws {
         speech.stop()
         guard let scene else { return }
-        let groupID = visibleGroupID.flatMap { id in
+        let groupID = readingPosition.groupID.flatMap { id in
             scene.groups.contains(where: { $0.id == id }) ? id : nil
         }
         guard

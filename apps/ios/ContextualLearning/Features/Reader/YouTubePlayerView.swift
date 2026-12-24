@@ -325,6 +325,51 @@ struct YouTubePlaybackPanel: View {
     }
 }
 
+private enum YouTubeIFrameAPI {
+    static var markup: String {
+        #if DEBUG
+            let arguments = ProcessInfo.processInfo.arguments
+            if arguments.contains("--ui-testing"), arguments.contains("--simulated-player") {
+                return "<script>" + simulated + "</script>"
+            }
+        #endif
+        return #"<script src="https://www.youtube.com/iframe_api" "#
+            + #"onerror="CLLYouTubeNetworkFailure()"></script>"#
+    }
+
+    #if DEBUG
+        /// YouTube asks shared CI addresses to sign in, so playback tests use a local clock
+        /// behind the same API. youtube-player.js itself runs unchanged.
+        static let simulated = """
+            window.YT = { Player: class {
+              constructor(_, options) {
+                this.events = options.events;
+                this.time = options.playerVars.start || 0;
+                this.state = -1;
+                setTimeout(() => this.events.onReady({ target: this }), 50);
+              }
+              getPlayerState() { return this.state; }
+              getCurrentTime() {
+                return this.state === 1 ? this.time + (Date.now() - this.since) / 1000 : this.time;
+              }
+              change(state) {
+                this.time = this.getCurrentTime();
+                this.since = Date.now();
+                if (this.state === state) return;
+                this.state = state;
+                setTimeout(() => this.events.onStateChange({ data: state }), 0);
+              }
+              seekTo(time) { this.time = time; this.since = Date.now(); }
+              playVideo() { this.change(1); }
+              pauseVideo() { this.change(2); }
+              loadVideoById(video) { this.seekTo(video.startSeconds); this.change(1); }
+              cueVideoById(video) { this.seekTo(video.startSeconds); this.change(5); }
+            } };
+            window.onYouTubeIframeAPIReady();
+            """
+    #endif
+}
+
 struct YouTubeWebPlayer: UIViewRepresentable {
     let playback: YouTubePlaybackModel
     let isActive: Bool
@@ -357,7 +402,7 @@ struct YouTubeWebPlayer: UIViewRepresentable {
             CLLYouTubePlayer.setActive(\(isActive ? "true" : "false"));
             CLLYouTubePlayer.setMode("\(playback.effectiveMode.rawValue)");
             CLLYouTubePlayer.play(\(playback.request?.json ?? "null"));</script>
-            <script src="https://www.youtube.com/iframe_api" onerror="CLLYouTubeNetworkFailure()"></script>
+            \(YouTubeIFrameAPI.markup)
             </body></html>
             """
         webView.loadHTMLString(html, baseURL: URL(string: origin))

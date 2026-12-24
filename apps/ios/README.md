@@ -20,6 +20,8 @@ xcodebuild -project apps/ios/ContextualLearning.xcodeproj \
   CODE_SIGNING_ALLOWED=NO test
 ```
 
+The three playback-control UI tests use a simulated YouTube player, because YouTube asks shared CI addresses to sign in. Prefix the command with `TEST_RUNNER_LIVE_YOUTUBE=1` to run them against the real player. Six UI tests need a layout that only iPhone or only iPad has; CI lists them in `.github/workflows/ci.yml`.
+
 If edited UI tests still log an older interaction sequence, remove only the test runner from the chosen simulator before rerunning. In this environment, reinstalling the runner was necessary to confirm current test code. This leaves the app and its materials intact.
 
 ```sh

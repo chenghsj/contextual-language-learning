@@ -2,6 +2,16 @@ import UIKit
 import XCTest
 
 final class ReaderLiveTests: XCTestCase {
+    /// Set TEST_RUNNER_LIVE_YOUTUBE=1 to check the real player where YouTube allows it.
+    private let simulatedPlayer =
+        ProcessInfo.processInfo.environment["LIVE_YOUTUBE"] == "1" ? [] : ["--simulated-player"]
+
+    override func setUp() {
+        super.setUp()
+        // A test that stops on a missing element never runs its own `defer` reset.
+        XCUIDevice.shared.orientation = .portrait
+    }
+
     func testFloatingSearchKeyboardKeepsReaderContentFullHeight() throws {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
@@ -208,7 +218,7 @@ final class ReaderLiveTests: XCTestCase {
 
     func testSentenceSpeechControlStaysInlineAndSupportsPauseResume() {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing", "--reset-library"]
+        app.launchArguments = ["--ui-testing", "--reset-library", "--held-speech"]
         app.launch()
         XCTAssertTrue(app.buttons["import-sample"].waitForExistence(timeout: 10))
         app.buttons["import-sample"].tap()
@@ -285,6 +295,9 @@ final class ReaderLiveTests: XCTestCase {
         let review = app.buttons["review-cue-1"]
         if !review.isHittable { app.scrollViews["reader-content-scroll"].swipeUp() }
         review.tap()
+        let saved = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", "已加入本機複習"), object: review)
+        XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 5), .completed)
         app.terminate()
         app.launchArguments = ["--ui-testing", "--playback-open-failure"]
         app.launch()
@@ -368,7 +381,8 @@ final class ReaderLiveTests: XCTestCase {
     func testPlaybackModeMenuKeepsAnchorAndControlsStable() {
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing", "--reset-library", "--youtube-sample"]
+        app.launchArguments =
+            ["--ui-testing", "--reset-library", "--youtube-sample"] + simulatedPlayer
         app.launch()
         XCTAssertTrue(app.buttons["import-sample"].waitForExistence(timeout: 10))
         app.buttons["import-sample"].tap()
@@ -690,7 +704,8 @@ final class ReaderLiveTests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing", "--reset-library", "--youtube-sample"]
+        app.launchArguments =
+            ["--ui-testing", "--reset-library", "--youtube-sample"] + simulatedPlayer
         app.launch()
         XCTAssertTrue(app.buttons["import-sample"].waitForExistence(timeout: 10))
         app.buttons["import-sample"].tap()
@@ -715,7 +730,8 @@ final class ReaderLiveTests: XCTestCase {
 
     func testSegmentPlaybackModesAndReviewControls() {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing", "--reset-library", "--youtube-sample"]
+        app.launchArguments =
+            ["--ui-testing", "--reset-library", "--youtube-sample"] + simulatedPlayer
         app.launch()
         XCTAssertTrue(app.buttons["import-sample"].waitForExistence(timeout: 10))
         app.buttons["import-sample"].tap()
@@ -1121,7 +1137,12 @@ final class ReaderLiveTests: XCTestCase {
         row.tap()
         XCTAssertTrue(app.buttons["video-open-external"].waitForExistence(timeout: 5))
         app.buttons["video-open-external"].tap()
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+        // iOS may suspend the app at once, which is a different background state.
+        let left = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                app.state == .runningBackground || app.state == .runningBackgroundSuspended
+            }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [left], timeout: 20), .completed)
         app.activate()
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Why were you still home?"].exists)
@@ -1231,14 +1252,9 @@ final class ReaderLiveTests: XCTestCase {
         app.launchArguments = ["--ui-testing", "--reset-library"]
         app.launch()
         app.buttons["import-material"].tap()
-        let cancel = app.buttons["Cancel"].firstMatch
-        if cancel.waitForExistence(timeout: 5) {
-            cancel.tap()
-        } else if app.buttons["取消"].firstMatch.exists {
-            app.buttons["取消"].firstMatch.tap()
-        } else {
-            XCTFail("Files importer did not expose its cancel action")
-        }
+        let cancel = waitForFilesPicker(in: app)
+        cancel.tap()
+        XCTAssertTrue(app.buttons["import-material"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.alerts["無法完成操作"].exists)
     }
 
@@ -1248,6 +1264,7 @@ final class ReaderLiveTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["import-material"].waitForExistence(timeout: 10))
         app.buttons["import-material"].tap()
+        _ = waitForFilesPicker(in: app)
         let browse = app.buttons.matching(
             NSPredicate(format: "label IN %@", ["Browse", "瀏覽"])
         ).firstMatch
@@ -1277,11 +1294,23 @@ final class ReaderLiveTests: XCTestCase {
         let open = app.buttons.matching(
             NSPredicate(format: "label IN %@", ["Open", "打開", "開啟"])
         ).firstMatch
-        if open.waitForExistence(timeout: 2) { open.tap() }
-        XCTAssertTrue(
-            app.staticTexts["範例教材：時間與轉折"].firstMatch.waitForExistence(timeout: 15),
-            app.debugDescription)
+        let imported = app.staticTexts["範例教材：時間與轉折"].firstMatch
+        // The picker runs in another process and can ignore a tap while it updates.
+        for _ in 0..<3 where !imported.exists {
+            if open.waitForExistence(timeout: 2), open.isHittable { open.tap() }
+            if imported.waitForExistence(timeout: 5) { break }
+        }
+        XCTAssertTrue(imported.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.alerts["無法完成操作"].exists)
+    }
+
+    /// The first presentation on a fresh simulator can take well over ten seconds.
+    private func waitForFilesPicker(in app: XCUIApplication) -> XCUIElement {
+        let cancel = app.buttons.matching(
+            NSPredicate(format: "label IN %@", ["Cancel", "取消"])
+        ).firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 45), app.debugDescription)
+        return cancel
     }
 
     private func themeName(_ id: String) -> String {
