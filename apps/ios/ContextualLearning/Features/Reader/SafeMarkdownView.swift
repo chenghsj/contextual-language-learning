@@ -111,7 +111,6 @@ struct SafeMarkdownView: View {
     }
     private let blocks: [MarkdownBlock]
     let textScale: Double
-    @ScaledMetric(relativeTo: .body) private var bodySize = 17
 
     init(markdown: String, textScale: Double) {
         blocks = MarkdownParser.parse(markdown)
@@ -123,7 +122,8 @@ struct SafeMarkdownView: View {
             ForEach(blocks) { block in
                 switch block.kind {
                 case .heading(let level, let text):
-                    Text(MarkdownParser.inline(text)).font(level == 1 ? .title2.bold() : .headline)
+                    Text(MarkdownParser.inline(text))
+                        .readingFont(level == 1 ? .title : .headline, scale: textScale)
                         .accessibilityAddTraits(.isHeader).textSelection(.enabled)
                 case .paragraph(let text), .list(let text):
                     Text(MarkdownParser.inline(text)).textSelection(.enabled)
@@ -135,7 +135,7 @@ struct SafeMarkdownView: View {
                     }.textSelection(.enabled)
                 case .code(let text):
                     ScrollView(.horizontal) {
-                        Text(verbatim: text).font(.system(.body, design: .monospaced))
+                        Text(verbatim: text).monospaced()
                             .textSelection(.enabled).padding(12)
                     }.background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                 case .table(let values):
@@ -143,7 +143,7 @@ struct SafeMarkdownView: View {
                 }
             }
         }
-        .font(.system(size: bodySize * textScale))
+        .readingFont(.body, scale: textScale)
         .environment(
             \.openURL,
             OpenURLAction { safeSourceURL($0.absoluteString) != nil ? .systemAction : .discarded })

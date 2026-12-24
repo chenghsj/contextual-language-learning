@@ -20,6 +20,8 @@ struct ContextualLearningApp: App {
         #if DEBUG
             if isUITest && ProcessInfo.processInfo.arguments.contains("--reset-library") {
                 UserDefaults.standard.removeObject(forKey: NetflixMomentLinks.defaultsKey)
+                UserDefaults.standard.removeObject(forKey: "readerShowTranslation")
+                UserDefaults.standard.removeObject(forKey: "readerShowPronunciation")
             }
             let arguments = ProcessInfo.processInfo.arguments
             if let index = arguments.firstIndex(of: "--netflix-seed-moment"),

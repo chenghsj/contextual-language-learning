@@ -60,6 +60,7 @@ struct ExternalPlaybackButton: View {
     var prepare: @MainActor () async throws -> Void = {}
     var open: @MainActor (URL, Bool) async -> Bool = systemPlaybackOpen
     var title: String? = nil
+    var showsTimeOnly = false
     var onPlay: ((ExternalPlaybackLink) -> Void)? = nil
     @State private var opening = false
     @State private var failure: String?
@@ -76,6 +77,12 @@ struct ExternalPlaybackButton: View {
     private var playsMoment: Bool {
         link.platform == .netflix && action == .timestamp && moment != nil
     }
+    private var visibleTitle: String {
+        if let title { return title }
+        if opensNetflix { return "在 Netflix 開啟影片" }
+        if showsTimeOnly { return link.timestamp }
+        return (playsMoment ? "Netflix 片段" : link.platformName) + " · " + link.timestamp
+    }
 
     var body: some View {
         if link.validatedURL != nil {
@@ -83,6 +90,7 @@ struct ExternalPlaybackButton: View {
                 Label("參考時間 \(link.timestamp)", systemImage: "clock")
                     .font(.subheadline).foregroundStyle(palette.secondaryText)
                     .textSelection(.enabled)
+                    .frame(minHeight: 44)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Netflix 參考時間 \(link.timestamp)")
                     .accessibilityIdentifier(identifier)
@@ -104,13 +112,14 @@ struct ExternalPlaybackButton: View {
                     }
                 } label: {
                     Label(
-                        title
-                            ?? (opensNetflix
-                                ? "在 Netflix 開啟影片"
-                                : "\(playsMoment ? "Netflix 片段" : link.platformName) · \(link.timestamp)"),
+                        visibleTitle,
                         systemImage: embedded ? "play.rectangle" : "arrow.up.right.square"
                     )
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(
+                        minWidth: showsTimeOnly ? 44 : nil, minHeight: 44, alignment: .leading
+                    )
+                    .contentShape(Rectangle())
                 }
                 .font(.subheadline).buttonStyle(.borderless).disabled(opening)
                 .accessibilityLabel(
@@ -147,13 +156,18 @@ struct NetflixPlaybackNotice: View {
     @State private var editing = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             ExternalPlaybackButton(
                 link: link, identifier: identifier, action: .source, prepare: prepare)
-            Button(
-                NetflixMomentLinks(momentLinks).template(for: link) == nil
-                    ? "連結 Moments 片段" : "更換 Moments 連結"
-            ) { editing = true }
+            Button {
+                editing = true
+            } label: {
+                Text(
+                    NetflixMomentLinks(momentLinks).template(for: link) == nil
+                        ? "連結 Moments 片段" : "更換 Moments 連結"
+                )
+                .font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
+            }
             .accessibilityIdentifier("configure-netflix-moment")
             if let moment = NetflixMomentLinks(momentLinks).template(for: link) {
                 Text("點原文時間會在 Netflix 播放片段，長度沿用分享連結的 \(moment.durationSeconds) 秒。")
@@ -261,6 +275,48 @@ private enum ReaderColumn {
     static let textInset: CGFloat = 12
 }
 
+/// Reading text follows both Dynamic Type and the App's own text-size setting.
+struct ReadingFont: ViewModifier {
+    enum Style {
+        case title, source, headline, body, subheadline, caption
+
+        fileprivate var metrics: (size: CGFloat, relativeTo: Font.TextStyle, weight: Font.Weight) {
+            switch self {
+            case .title: (22, .title2, .bold)
+            case .source: (21, .title3, .medium)
+            case .headline: (17, .headline, .semibold)
+            case .body: (17, .body, .regular)
+            case .subheadline: (15, .subheadline, .regular)
+            case .caption: (12, .caption, .regular)
+            }
+        }
+    }
+
+    private let style: Style
+    private let scale: Double
+    @ScaledMetric private var size: CGFloat
+
+    init(style: Style, scale: Double) {
+        self.style = style
+        self.scale = scale
+        _size = ScaledMetric(
+            wrappedValue: style.metrics.size, relativeTo: style.metrics.relativeTo)
+    }
+
+    func body(content: Content) -> some View {
+        content.font(
+            .system(
+                size: size * scale, weight: style.metrics.weight,
+                design: style == .source ? .serif : .default))
+    }
+}
+
+extension View {
+    func readingFont(_ style: ReadingFont.Style, scale: Double) -> some View {
+        modifier(ReadingFont(style: style, scale: scale))
+    }
+}
+
 struct ReaderView: View {
     let material: Material
     let storageID: String
@@ -268,8 +324,8 @@ struct ReaderView: View {
     let speech: SpeechService
     @State private var selectedSceneID: String?
     @State private var visibleGroupID: String?
-    @State private var showTranslation = true
-    @State private var showPronunciation = false
+    @AppStorage("readerShowTranslation") private var showTranslation = true
+    @AppStorage("readerShowPronunciation") private var showPronunciation = false
     @State private var playback = YouTubePlaybackModel()
     @AppStorage("readerTextScale") private var textScale = 1.0
     @Environment(\.appPalette) private var palette
@@ -309,6 +365,9 @@ struct ReaderView: View {
                                 }
                                 .id(group.id)
                             }
+                            if let next = material.scene(after: scene.id) {
+                                nextSceneButton(next)
+                            }
                         } else if let markdown = material.markdown {
                             Text(material.kind == .markdown ? "本機 Markdown" : "自訂教材").font(
                                 .caption
@@ -321,6 +380,7 @@ struct ReaderView: View {
                         {
                             Link(destination: url) {
                                 Label("開啟原始來源", systemImage: "arrow.up.right.square")
+                                    .frame(minHeight: 44).contentShape(Rectangle())
                             }
                             .padding(.top, 12)
                             .padding(.horizontal, ReaderColumn.textInset)
@@ -401,14 +461,40 @@ struct ReaderView: View {
         .accessibilityIdentifier("scene-picker")
     }
 
+    private func nextSceneButton(_ next: ReaderScene) -> some View {
+        Button {
+            selectedSceneID = next.id
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("下一個場景").font(.subheadline).foregroundStyle(palette.secondaryText)
+                    Text(next.title).font(.headline).foregroundStyle(palette.primaryText)
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").accessibilityHidden(true)
+            }
+            .padding(ReaderColumn.textInset)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(palette.accentSurface, in: RoundedRectangle(cornerRadius: 16))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("next-scene")
+    }
+
     private func sceneHeader(_ scene: ReaderScene) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(scene.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text(scene.title).readingFont(.title, scale: textScale)
+                .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("reader-scene-title")
-            Text(scene.context).font(.subheadline).foregroundStyle(palette.secondaryText)
+            Text(scene.context).readingFont(.subheadline, scale: textScale)
+                .foregroundStyle(palette.secondaryText)
                 .textSelection(
                     .enabled)
-            ReaderNotices(notices: scene.notices, identifier: "scene-notice-" + scene.id)
+            ReaderNotices(
+                notices: scene.notices, textScale: textScale,
+                identifier: "scene-notice-" + scene.id)
             if let link = scene.netflixPlaybackLink {
                 NetflixPlaybackNotice(
                     link: link, identifier: "open-netflix-source", prepare: preparePlayback)
@@ -444,60 +530,46 @@ struct ReaderGroupView: View {
     let speech: SpeechService
     var preparePlayback: (@MainActor () async throws -> Void)? = nil
     var onPlay: ((ExternalPlaybackLink) -> Void)? = nil
-    @ScaledMetric(relativeTo: .title3) private var originalSize = 21
     var onReview: (() -> Void)? = nil
     var isReviewing: (() -> Bool)? = nil
     @Environment(\.appPalette) private var palette
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 8) {
             ForEach(group.rows) { row in
                 VStack(alignment: .leading, spacing: 9) {
-                    Text(row.text).font(
-                        .system(size: originalSize * textScale, weight: .medium, design: .serif)
-                    ).textSelection(.enabled)
+                    Text(row.text).readingFont(.source, scale: textScale).textSelection(.enabled)
                         .accessibilityIdentifier("source-" + row.id)
-                    if showPronunciation, row.pronunciation.contains(where: { $0.reading != nil }) {
-                        Text(row.pronunciation.map { $0.reading ?? $0.text }.joined(separator: " "))
-                            .font(.subheadline).foregroundStyle(palette.secondaryText)
-                            .textSelection(.enabled)
+                    if showPronunciation {
+                        PronunciationText(segments: row.pronunciation, textScale: textScale)
                     }
                     if showTranslation && !row.translation.isEmpty {
-                        Text(row.translation).foregroundStyle(palette.secondaryText).textSelection(
-                            .enabled
-                        )
-                        .accessibilityIdentifier("translation-" + row.id)
+                        Text(row.translation).readingFont(.body, scale: textScale)
+                            .foregroundStyle(palette.secondaryText).textSelection(.enabled)
+                            .accessibilityIdentifier("translation-" + row.id)
                     }
-                    ReaderNotices(notices: row.notices, identifier: "row-notice-" + row.id)
-                    SentenceSpeechButton(
-                        row: row, groupID: group.id, language: language, speech: speech)
-                    if let link = row.playbackLink {
-                        ExternalPlaybackButton(
-                            link: link, identifier: "play-row-" + row.id,
-                            prepare: {
-                                speech.stop()
-                                try await preparePlayback?()
-                            }, onPlay: onPlay)
-                    }
+                    ReaderNotices(
+                        notices: row.notices, textScale: textScale,
+                        identifier: "row-notice-" + row.id)
+                    // Review saves the whole group, so its control follows the last sentence.
+                    SentenceActions(
+                        row: row, groupID: group.id, language: language, speech: speech,
+                        preparePlayback: preparePlayback, onPlay: onPlay,
+                        onReview: row.id == group.rows.last?.id ? onReview : nil,
+                        isReviewing: isReviewing?() == true)
                 }
             }
-            if let onReview {
-                Button(action: onReview) {
-                    Label(
-                        isReviewing?() == true ? "已加入本機複習" : "加入本機複習",
-                        systemImage: isReviewing?() == true ? "bookmark.fill" : "bookmark")
-                }.font(.subheadline).accessibilityIdentifier("review-" + group.id)
-                    .tint(isReviewing?() == true ? palette.success : palette.secondaryText)
-            }
             if !group.analyses.isEmpty {
-                DisclosureGroup("語句解析") {
+                DisclosureGroup {
                     VStack(alignment: .leading, spacing: 20) {
                         ForEach(group.analyses) {
                             AnalysisView(
                                 analysis: $0, showTranslation: showTranslation,
-                                textScale: textScale, speech: speech, language: language)
+                                showPronunciation: showPronunciation, textScale: textScale)
                         }
                     }.padding(.top, 12)
+                } label: {
+                    Text("語句解析").frame(minHeight: 44)
                 }.accessibilityIdentifier("analysis-" + group.id).tint(palette.secondaryText)
             }
         }
@@ -510,6 +582,7 @@ struct ReaderGroupView: View {
 
 struct ReaderNotices: View {
     let notices: [ReaderNotice]?
+    let textScale: Double
     let identifier: String
     @Environment(\.appPalette) private var palette
 
@@ -525,10 +598,92 @@ struct ReaderNotices: View {
                     }
                 }
             }
-            .font(.subheadline)
+            .readingFont(.subheadline, scale: textScale)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier(identifier)
         }
+    }
+}
+
+struct PronunciationText: View {
+    let segments: [Pronunciation]
+    let textScale: Double
+    @Environment(\.appPalette) private var palette
+
+    var body: some View {
+        if segments.contains(where: { $0.reading != nil }) {
+            Text(segments.map { $0.reading ?? $0.text }.joined(separator: " "))
+                .readingFont(.subheadline, scale: textScale)
+                .foregroundStyle(palette.secondaryText)
+                .textSelection(.enabled)
+        }
+    }
+}
+
+/// Playback, speech and review in one row; accessibility text sizes stack them with full titles.
+struct SentenceActions: View {
+    let row: ReaderRow
+    let groupID: String
+    let language: String
+    let speech: SpeechService
+    var preparePlayback: (@MainActor () async throws -> Void)? = nil
+    var onPlay: ((ExternalPlaybackLink) -> Void)? = nil
+    var onReview: (() -> Void)? = nil
+    var isReviewing = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.appPalette) private var palette
+
+    private var stacked: Bool { typeSize.isAccessibilitySize }
+
+    var body: some View {
+        let layout =
+            stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            if let link = row.playbackLink {
+                ExternalPlaybackButton(
+                    link: link, identifier: "play-row-" + row.id,
+                    prepare: {
+                        speech.stop()
+                        try await preparePlayback?()
+                    }, showsTimeOnly: !stacked, onPlay: onPlay
+                )
+                .monospacedDigit()
+            }
+            SentenceSpeechButton(
+                row: row, groupID: groupID, language: language, speech: speech,
+                iconOnly: !stacked)
+            if let onReview {
+                Button(action: onReview) {
+                    Label(
+                        isReviewing ? "已加入本機複習" : "加入本機複習",
+                        systemImage: isReviewing ? "bookmark.fill" : "bookmark"
+                    )
+                    .modifier(ActionLabel(iconOnly: !stacked))
+                }
+                .font(.subheadline).buttonStyle(.borderless)
+                .accessibilityIdentifier("review-" + groupID)
+                .tint(isReviewing ? palette.success : palette.secondaryText)
+            }
+        }
+    }
+}
+
+private struct ActionLabel: ViewModifier {
+    let iconOnly: Bool
+
+    func body(content: Content) -> some View {
+        Group {
+            if iconOnly {
+                content.labelStyle(.iconOnly).imageScale(.large)
+            } else {
+                content.labelStyle(.titleAndIcon)
+            }
+        }
+        // Leading glyphs line up with the sentence while the target stays 44 points wide.
+        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 
@@ -537,6 +692,7 @@ struct SentenceSpeechButton: View {
     let groupID: String
     let language: String
     let speech: SpeechService
+    var iconOnly = false
     @Environment(\.appPalette) private var palette
 
     private var source: SentenceSpeechSource {
@@ -555,30 +711,27 @@ struct SentenceSpeechButton: View {
         Button {
             speech.toggle(row.text, language: language, source: source)
         } label: {
-            Label(title, systemImage: symbol)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+            Label(title, systemImage: symbol).modifier(ActionLabel(iconOnly: iconOnly))
         }
         .font(.subheadline).buttonStyle(.borderless)
         .accessibilityLabel((isCurrent ? title + "：" : "朗讀：") + row.text)
         .accessibilityIdentifier("speak-row-" + row.id)
-        .tint(palette.secondaryText)
+        .tint(isCurrent ? palette.accent : palette.secondaryText)
     }
 }
 
 struct AnalysisView: View {
     let analysis: ReaderAnalysis
     let showTranslation: Bool
+    let showPronunciation: Bool
     let textScale: Double
-    let speech: SpeechService
-    let language: String
-    @ScaledMetric(relativeTo: .body) private var bodySize = 17
     @Environment(\.appPalette) private var palette
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if !analysis.title.isEmpty {
-                Text(analysis.title).font(.headline).textSelection(.enabled)
+                Text(analysis.title).readingFont(.headline, scale: textScale).textSelection(
+                    .enabled)
             }
             ForEach(analysis.basics) { basic in
                 VStack(alignment: .leading, spacing: 8) {
@@ -592,12 +745,12 @@ struct AnalysisView: View {
             }
             ForEach(analysis.chunks) { chunk in
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(chunk.text).font(.headline).foregroundStyle(.primary).textSelection(
-                        .enabled)
+                    Text(chunk.text).readingFont(.headline, scale: textScale)
+                        .foregroundStyle(.primary).textSelection(.enabled)
                     if !chunk.meaning.isEmpty { Text(chunk.meaning).textSelection(.enabled) }
                     if !chunk.role.isEmpty {
-                        Text(chunk.role).font(.subheadline).foregroundStyle(palette.secondaryText)
-                            .textSelection(.enabled)
+                        Text(chunk.role).readingFont(.subheadline, scale: textScale)
+                            .foregroundStyle(palette.secondaryText).textSelection(.enabled)
                     }
                 }.padding(.leading, 12).overlay(alignment: .leading) {
                     Rectangle().fill(palette.divider).frame(width: 1)
@@ -605,24 +758,30 @@ struct AnalysisView: View {
             }
             ForEach(analysis.notes) { note in
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(note.title).font(.subheadline.bold())
+                    Text(note.title).readingFont(.subheadline, scale: textScale).bold()
                     Text(note.explanation).textSelection(.enabled)
                 }
             }
             ForEach(analysis.items) { item in
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(item.expression).font(.headline).textSelection(.enabled)
+                    Text(item.expression).readingFont(.headline, scale: textScale)
+                        .textSelection(.enabled)
                     ForEach(item.examples) { example in
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(example.situation).font(.caption).foregroundStyle(
-                                palette.secondaryText)
+                            Text(example.situation).readingFont(.caption, scale: textScale)
+                                .foregroundStyle(palette.secondaryText)
                             ForEach(example.dialogue) { line in
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(line.text).textSelection(.enabled)
+                                    if showPronunciation, let segments = line.pronunciation {
+                                        PronunciationText(
+                                            segments: segments, textScale: textScale)
+                                    }
                                     if showTranslation {
-                                        Text(line.translation).font(.subheadline).foregroundStyle(
-                                            palette.secondaryText
-                                        ).textSelection(.enabled)
+                                        Text(line.translation)
+                                            .readingFont(.subheadline, scale: textScale)
+                                            .foregroundStyle(palette.secondaryText)
+                                            .textSelection(.enabled)
                                     }
                                 }
                             }
@@ -631,6 +790,6 @@ struct AnalysisView: View {
                     }
                 }
             }
-        }.font(.system(size: bodySize * textScale))
+        }.readingFont(.body, scale: textScale)
     }
 }

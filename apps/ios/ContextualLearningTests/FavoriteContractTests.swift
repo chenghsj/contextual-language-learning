@@ -88,6 +88,18 @@ final class FavoriteContractTests: XCTestCase {
         XCTAssertEqual(clean.scenes.first?.notices, [])
     }
 
+    func testNextSceneStopsAtTheLastScene() {
+        let scenes = ["a", "b"].map {
+            ReaderScene(id: $0, title: $0, context: "", groups: [], untranslatedGroups: [])
+        }
+        let material = Material(
+            contractVersion: 1, kind: .standard, documentID: "one", title: "One", language: "en",
+            createdAt: "", sourceTitle: "", sourceURL: nil, scenes: scenes, markdown: nil)
+        XCTAssertEqual(material.scene(after: "a")?.id, "b")
+        XCTAssertNil(material.scene(after: "b"))
+        XCTAssertNil(material.scene(after: "missing"))
+    }
+
     func testMaterialsSavedBeforeNoticesStillDecode() throws {
         let row = try JSONDecoder().decode(
             ReaderRow.self,

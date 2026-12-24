@@ -6,6 +6,7 @@ Notable user-facing changes to AI-powered Contextual Language Learning are recor
 
 - Review generated lessons against the source subtitles with every sufficiently large model and reasoning setting, not only automatic Gemini 3.8 Flash. Generation takes longer and uses more tokens. Small models and very long transcripts still use the unreviewed pipeline.
 - Finish lessons whose review still reports errors and mark the affected sentences in the reader, scene favorites, the iOS app and Markdown, instead of failing the whole lesson. Resuming a lesson that previously stopped at this check completes it.
+- On iPhone and iPad, scale all reading text with the text-size setting, show every learning language by name, show saved readings for examples, put sentence controls in one row of larger targets, open the next scene from the end of the current one, and remember the translation and pronunciation choices.
 - Apply the existing Korean, Indonesian, Thai and Portuguese accuracy rules while writing explanations.
 - Rename the product to AI-powered Contextual Language Learning and update its video-based, contextual-learning descriptions across extension metadata, UI and documentation.
 - Use Contextual Language Learning in Drive sign-in pages, Native Host descriptions, release titles and download filenames; migrate local data to the new folders while retaining recovery copies, read legacy Drive metadata and copy existing Keychain credentials on use. Reinstall the local service for the new Native Host registration.

@@ -475,21 +475,25 @@ struct CloudDownloadRowActions: View {
     let download: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
             if let savedID {
                 NavigationLink(value: savedID) {
                     Label("閱讀已下載的" + title, systemImage: "book")
+                        .frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier("drive-read-copy")
             }
             if isDownloading {
-                ProgressView("正在下載…")
+                ProgressView("正在下載…").frame(minHeight: 44)
             } else {
-                Button(savedID == nil ? "下載以離線閱讀" : "重新下載", action: download)
-                    .buttonStyle(.borderless)
-                    .disabled(!canDownload)
-                    .accessibilityIdentifier("drive-download-copy")
+                Button(action: download) {
+                    Text(savedID == nil ? "下載以離線閱讀" : "重新下載")
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .disabled(!canDownload)
+                .accessibilityIdentifier("drive-download-copy")
             }
             if let feedback, feedback.isError || savedID != nil {
                 Label(

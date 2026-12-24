@@ -824,6 +824,10 @@ final class ContractTests: XCTestCase {
                 "en", "ja", "ko", "es", "fr", "de", "it", "pt", "id", "th", "ms", "vi", "zh-TW",
                 "zh-CN",
             ])
+        let labels = SpeechPreviewLanguage.all.map { languageLabel($0.id) }
+        XCTAssertEqual(Set(labels).count, labels.count, "Every language needs its own name")
+        XCTAssertFalse(zip(labels, SpeechPreviewLanguage.all).contains { $0 == $1.id })
+        XCTAssertEqual(languageLabel("unspecified"), "未指定語言")
         XCTAssertEqual(SpeechPreviewLanguage.initial(for: "ja_JP").id, "ja")
         XCTAssertEqual(SpeechPreviewLanguage.initial(for: "en-GB").id, "en")
         XCTAssertEqual(SpeechPreviewLanguage.initial(for: "zh-Hans").id, "zh-CN")

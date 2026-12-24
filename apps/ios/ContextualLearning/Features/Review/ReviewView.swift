@@ -65,6 +65,7 @@ struct ReviewSessionView: View {
     @State private var position = 0
     @State private var revealed = false
     @State private var playback = YouTubePlaybackModel()
+    @AppStorage("readerTextScale") private var textScale = 1.0
 
     private var current: ReviewEntry? {
         entries.indices.contains(position) ? entries[position] : nil
@@ -89,23 +90,18 @@ struct ReviewSessionView: View {
                                 ReaderGroupView(
                                     group: entry.group, language: entry.language,
                                     showTranslation: true,
-                                    showPronunciation: true, textScale: 1, speech: speech,
+                                    showPronunciation: true, textScale: textScale, speech: speech,
                                     onPlay: playback.play
                                 )
                             } else {
                                 VStack(alignment: .leading, spacing: 18) {
                                     ForEach(entry.group.rows) { row in
-                                        Text(row.text).font(.title3).textSelection(.enabled)
-                                        SentenceSpeechButton(
+                                        Text(row.text).readingFont(.source, scale: textScale)
+                                            .textSelection(.enabled)
+                                        SentenceActions(
                                             row: row, groupID: entry.group.id,
-                                            language: entry.language, speech: speech)
-                                        if let link = row.playbackLink {
-                                            ExternalPlaybackButton(
-                                                link: link, identifier: "play-row-" + row.id,
-                                                prepare: {
-                                                    speech.stop()
-                                                }, onPlay: playback.play)
-                                        }
+                                            language: entry.language, speech: speech,
+                                            onPlay: playback.play)
                                     }
                                 }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
                                     .background(

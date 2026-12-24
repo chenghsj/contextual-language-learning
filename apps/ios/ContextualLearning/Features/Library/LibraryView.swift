@@ -355,16 +355,11 @@ struct VideoSourceLabel: View {
 }
 
 func languageLabel(_ id: String) -> String {
+    if let known = SpeechPreviewLanguage.all.first(where: { $0.id == id }) { return known.label }
     switch id {
-    case "en": "英文"
-    case "ja": "日文"
-    case "zh-CN", "zh-TW", "zh": "中文"
-    case "ko": "韓文"
-    case "es": "西班牙文"
-    case "fr": "法文"
-    case "de": "德文"
-    case "unspecified": "未指定語言"
-    default: id
+    case "zh": return "中文"
+    case "unspecified": return "未指定語言"
+    default: return id
     }
 }
 
@@ -405,12 +400,16 @@ struct SelectionSummary: View {
             Text("已選取 \(selectedIDs.count) 項").font(.subheadline.weight(.medium))
                 .accessibilityIdentifier("selection-count")
             Spacer()
-            Button(allSelected ? "取消全選" : "全選") {
+            Button {
                 if allSelected {
                     selectedIDs.subtract(visibleIDs)
                 } else {
                     selectedIDs.formUnion(visibleIDs)
                 }
+            } label: {
+                Text(allSelected ? "取消全選" : "全選")
+                    .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .disabled(visibleIDs.isEmpty)

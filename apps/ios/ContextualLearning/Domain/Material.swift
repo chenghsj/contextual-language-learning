@@ -70,6 +70,11 @@ struct Material: Codable, Sendable, Identifiable, Hashable {
     let scenes: [ReaderScene]
     let markdown: String?
     var id: String { kind.rawValue + ":" + documentID }
+
+    func scene(after id: String) -> ReaderScene? {
+        guard let index = scenes.firstIndex(where: { $0.id == id }) else { return nil }
+        return scenes.dropFirst(index + 1).first
+    }
 }
 
 struct ReaderScene: Codable, Sendable, Identifiable, Hashable {

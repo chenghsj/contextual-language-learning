@@ -518,6 +518,45 @@ final class ReaderLiveTests: XCTestCase {
         XCTAssertEqual(app.buttons["scene-picker"].frame.minY, pickerY, accuracy: 2)
     }
 
+    func testSentenceActionsShareOneRowAndDisplayChoicesPersist() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--reset-library", "--youtube-sample"]
+        app.launch()
+        XCTAssertTrue(app.buttons["import-sample"].waitForExistence(timeout: 10))
+        app.buttons["import-sample"].tap()
+        let lesson = app.staticTexts["範例教材：時間與轉折"].firstMatch
+        XCTAssertTrue(lesson.waitForExistence(timeout: 10))
+        lesson.tap()
+        let play = app.buttons["play-row-cue-1"]
+        XCTAssertTrue(play.waitForExistence(timeout: 10))
+        for id in ["play-row-cue-1", "speak-row-cue-1", "review-cue-1"] {
+            let button = app.buttons[id]
+            XCTAssertEqual(button.frame.midY, play.frame.midY, accuracy: 2, id)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 43.5, id)
+            XCTAssertGreaterThanOrEqual(button.frame.width, 43.5, id)
+        }
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "sentence-actions-row"
+        image.lifetime = .keepAlways
+        add(image)
+        XCTAssertFalse(app.buttons["next-scene"].exists, "The sample has a single scene")
+
+        let translation = app.staticTexts["translation-cue-1"]
+        XCTAssertTrue(translation.exists)
+        app.buttons["reader-display-options"].tap()
+        app.buttons["顯示翻譯"].tap()
+        let hidden = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"), object: translation)
+        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 5), .completed)
+        app.terminate()
+        app.launchArguments = ["--ui-testing", "--youtube-sample"]
+        app.launch()
+        XCTAssertTrue(lesson.waitForExistence(timeout: 10))
+        lesson.tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 10))
+        XCTAssertFalse(translation.exists)
+    }
+
     func testRemoveMaterialSwipeWaitsForConfirmation() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
