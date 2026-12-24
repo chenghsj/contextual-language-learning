@@ -17,6 +17,9 @@ const copy = {
     retry: "Retry",
     details: "View details",
     hideDetails: "Hide details",
+    unreadableTitle: "Some local items could not be read ({count})",
+    unreadableDescription:
+      "Other content is not affected. The damaged files were left in place and not changed.",
   },
   "zh-TW": {
     account: "帳號：{account}",
@@ -34,6 +37,8 @@ const copy = {
     retry: "重試",
     details: "查看詳細資料",
     hideDetails: "收合詳細資料",
+    unreadableTitle: "有 {count} 個本機項目無法讀取",
+    unreadableDescription: "其他內容不受影響。損壞的檔案仍留在原處，沒有被更改。",
   },
   "zh-CN": {
     account: "账号：{account}",
@@ -51,6 +56,8 @@ const copy = {
     retry: "重试",
     details: "查看详细信息",
     hideDetails: "收起详细信息",
+    unreadableTitle: "有 {count} 个本机项目无法读取",
+    unreadableDescription: "其他内容不受影响。损坏的文件仍留在原处，没有被更改。",
   },
   ja: {
     account: "アカウント：{account}",
@@ -68,6 +75,9 @@ const copy = {
     retry: "再試行",
     details: "詳細を見る",
     hideDetails: "詳細を閉じる",
+    unreadableTitle: "読み込めないローカル項目があります（{count} 件）",
+    unreadableDescription:
+      "ほかのコンテンツには影響ありません。破損したファイルは変更せず、元の場所に残しています。",
   },
   ko: {
     account: "계정: {account}",
@@ -85,6 +95,9 @@ const copy = {
     retry: "다시 시도",
     details: "세부정보 보기",
     hideDetails: "세부정보 닫기",
+    unreadableTitle: "읽을 수 없는 로컬 항목이 있습니다({count}개)",
+    unreadableDescription:
+      "다른 콘텐츠에는 영향이 없습니다. 손상된 파일은 변경하지 않고 원래 위치에 그대로 두었습니다.",
   },
 };
 

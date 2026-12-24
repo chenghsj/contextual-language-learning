@@ -171,12 +171,16 @@ export function createCustomHandler(
         return true;
       }
       case "listCustomDocuments": {
-        const jobs = await repository.listJobs(),
+        const unreadable = new Set<string>();
+        const report = (id: string) => void unreadable.add(id);
+        const jobs = await repository.listJobs(report),
+          documents = await repository.listDocuments(report),
           byId = new Map(jobs.map(job => [job.summary.id, job.summary]));
         reply({
           id: request.id,
           type: "customDocuments",
-          documents: (await repository.listDocuments()).slice(0, 500).map(doc => ({
+          ...(unreadable.size ? { unreadable: [...unreadable].slice(0, 500) } : {}),
+          documents: documents.slice(0, 500).map(doc => ({
             kind: "custom",
             documentId: doc.id,
             title: doc.title,

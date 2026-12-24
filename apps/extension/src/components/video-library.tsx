@@ -27,6 +27,7 @@ import { Input } from "./ui/input";
 import { Progress } from "./ui/progress";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "./ui/accordion";
 import { LibraryErrorNotice } from "./library-error-notice";
+import { LibraryUnreadableNotice } from "./library-unreadable-notice";
 import { IconTooltip } from "./icon-tooltip";
 import {
   AlertDialog,
@@ -55,6 +56,8 @@ type Props = {
   lessonsBusy: boolean;
   catalogError: string;
   catalogErrorAccountId?: string;
+  /** IDs of damaged local files that the Host skipped. */
+  unreadable?: string[];
   restoreBusy: string | null;
   generating: boolean;
   storageBusy: boolean;
@@ -80,6 +83,7 @@ export function VideoLibrary({
   lessonsBusy,
   catalogError,
   catalogErrorAccountId,
+  unreadable = [],
   storageBusy,
   restoreBusy,
   generating,
@@ -485,6 +489,7 @@ export function VideoLibrary({
           onReconnect={() => onConnectDrive(catalogErrorAccountId)}
         />
       )}
+      {unreadable.length > 0 && <LibraryUnreadableNotice ids={unreadable} locale={uiLocale} />}
       <label className="sr-only" htmlFor="lesson-search">
         {t("lessonSearchLabel")}
       </label>

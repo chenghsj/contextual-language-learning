@@ -23,6 +23,12 @@ import {
   type JobRepository,
   type StoragePorts,
 } from "./ports";
+import {
+  UnreadableFileError,
+  isIoError,
+  skipUnreadable,
+  type UnreadableHandler,
+} from "./unreadable";
 import { findVideoDocument, listVideoDocuments, videoFolder } from "./video-folders";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -91,7 +97,8 @@ export class FileJobRepository implements JobRepository {
           throw new Error(RETIRED_LESSON_MESSAGE);
         return null;
       }
-      throw new Error("Cannot load saved job " + id + ": " + String(error));
+      const message = "Cannot load saved job " + id + ": " + String(error);
+      throw isIoError(error) ? new Error(message) : new UnreadableFileError(message);
     }
   }
 
@@ -104,7 +111,7 @@ export class FileJobRepository implements JobRepository {
     await atomicWrite(filename, JSON.stringify(valid, null, 2) + "\n");
   }
 
-  async list(limit = 50): Promise<JobSummary[]> {
+  async list(limit = 50, onUnreadable?: UnreadableHandler): Promise<JobSummary[]> {
     await mkdir(this.folder, { recursive: true, mode: 0o700 });
     const names = (await readdir(this.folder)).filter(
       name => UUID.test(name.replace(/\.json$/, "")) && name.endsWith(".json"),
@@ -112,7 +119,7 @@ export class FileJobRepository implements JobRepository {
     const items = await Promise.all(
       names.map(async name => {
         const id = name.slice(0, -5);
-        const job = await this.get(id, true);
+        const job = await skipUnreadable(id, () => this.get(id, true), onUnreadable);
         return job?.summary ?? null;
       }),
     );
@@ -167,12 +174,17 @@ export class FileJobRepository implements JobRepository {
     } catch (error) {
       if (error && typeof error === "object" && "code" in error && error.code === "ENOENT")
         return null;
-      throw error;
+      if (isIoError(error)) throw error;
+      throw new UnreadableFileError("Cannot load lesson record " + id + ": " + String(error));
     }
   }
 
-  async listRecords(): Promise<JobSummary[]> {
-    const jobs = await this.list(Number.MAX_SAFE_INTEGER);
+  async listRecords(onUnreadable?: UnreadableHandler): Promise<JobSummary[]> {
+    const unreadable = new Set<string>();
+    const jobs = await this.list(Number.MAX_SAFE_INTEGER, id => {
+      unreadable.add(id);
+      onUnreadable?.(id);
+    });
     let names: string[];
     try {
       names = await readdir(this.recordsFolder);
@@ -183,9 +195,10 @@ export class FileJobRepository implements JobRepository {
     }
     const known = new Set(jobs.map(job => job.id));
     for (const name of names) {
-      if (!name.endsWith(".json") || !UUID.test(name.slice(0, -5)) || known.has(name.slice(0, -5)))
+      const id = name.slice(0, -5);
+      if (!name.endsWith(".json") || !UUID.test(id) || known.has(id) || unreadable.has(id))
         continue;
-      const record = await this.getRecord(name.slice(0, -5), true);
+      const record = await skipUnreadable(id, () => this.getRecord(id, true), onUnreadable);
       if (record) jobs.push(record.summary);
     }
     return jobs;
@@ -279,14 +292,17 @@ export class FileDocumentRepository implements DocumentRepository {
     } catch (error) {
       if (error && typeof error === "object" && "code" in error && error.code === "ENOENT")
         return null;
-      throw new Error("Cannot load document " + id + ": " + String(error));
+      const message = "Cannot load document " + id + ": " + String(error);
+      throw isIoError(error) ? new Error(message) : new UnreadableFileError(message);
     }
   }
-  async list(limit = 5000): Promise<LearningDocument[]> {
+  async list(limit = 5000, onUnreadable?: UnreadableHandler): Promise<LearningDocument[]> {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
     const entries = await listVideoDocuments(this.root);
     const documents = await Promise.all(
-      entries.map(({ id, path }) => this.readDocument(id, path, true)),
+      entries.map(({ id, path }) =>
+        skipUnreadable(id, () => this.readDocument(id, path, true), onUnreadable),
+      ),
     );
     return documents
       .filter((value): value is LearningDocument => value !== null)

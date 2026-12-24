@@ -16,6 +16,7 @@ import { chooseLocalFolder } from "../storage/folders";
 import { openLocalFolder } from "../platform/folder-opener";
 import { resumePendingBackups } from "../storage/backup";
 import { createDocumentSync } from "../storage/document-sync";
+import { skipUnreadable } from "../storage/unreadable";
 import type { HostDispatcherDeps } from "./context";
 
 const googleLogins = new Map<string, AbortController>();
@@ -48,8 +49,10 @@ export async function handleDriveRequest(
       await accessTokenFor(request.accountId);
       let count = 0;
       for (const summary of await storage.jobs.listRecords()) {
-        if (await createDocumentSync(storage).setBackupAccount(summary.id, request.accountId))
-          count++;
+        const scheduled = await skipUnreadable(summary.id, () =>
+          createDocumentSync(storage).setBackupAccount(summary.id, request.accountId),
+        );
+        if (scheduled) count++;
       }
       reply({ id: request.id, type: "backupsScheduled", count });
       return true;

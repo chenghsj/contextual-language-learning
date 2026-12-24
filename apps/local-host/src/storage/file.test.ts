@@ -62,12 +62,36 @@ test("current storage skips retired envelopes, preserves files and rejects direc
     await rm(root, { recursive: true, force: true });
   }
 });
-test("corrupt current checkpoints fail visibly instead of resetting", async () => {
+test("corrupt current checkpoints are reported without resetting or hiding other jobs", async () => {
   const root = await mkdtemp(join(tmpdir(), "cll-current-corrupt-"));
   try {
     const { storage, document } = await completedLesson(root);
-    await writeFile(join(root, "jobs", document.id + ".json"), "{");
-    await assert.rejects(storage.jobs.list(), /Cannot load/);
+    const path = join(root, "jobs", document.id + ".json");
+    const otherId = randomUUID();
+    const healthy = (await readFile(path, "utf8")).replaceAll(document.id, otherId);
+    await writeFile(join(root, "jobs", otherId + ".json"), healthy);
+    const recordId = randomUUID();
+    await mkdir(join(root, "lesson-records"), { recursive: true });
+    await writeFile(join(root, "lesson-records", recordId + ".json"), "{");
+    await writeFile(path, "{");
+    const unreadable: string[] = [];
+    assert.deepEqual(
+      (await storage.jobs.list(50, id => unreadable.push(id))).map(job => job.id),
+      [otherId],
+    );
+    assert.deepEqual(unreadable, [document.id]);
+    unreadable.length = 0;
+    assert.deepEqual(
+      (await storage.jobs.listRecords(id => unreadable.push(id))).map(job => job.id),
+      [otherId],
+    );
+    assert.deepEqual(unreadable.sort(), [document.id, recordId].sort());
+    await assert.rejects(storage.jobs.get(document.id), /Cannot load/);
+    await assert.rejects(
+      storage.jobs.update(document.id, job => job),
+      /Cannot load/,
+    );
+    assert.equal(await readFile(path, "utf8"), "{");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -193,7 +217,7 @@ test("legacy resume after canonical save finalizes the existing lesson without r
   }
 });
 
-test("listing discovered document paths preserves ordering, limits and corrupt-file errors", async () => {
+test("listing discovered document paths preserves ordering and limits and reports corrupt files", async () => {
   const root = await mkdtemp(join(tmpdir(), "cll-list-paths-"));
   try {
     const { storage, document } = await completedLesson(root);
@@ -212,7 +236,16 @@ test("listing discovered document paths preserves ordering, limits and corrupt-f
     assert.deepEqual(await storage.documents.get(newer.id), JSON.parse(JSON.stringify(newer)));
     const brokenId = randomUUID();
     await writeFile(join(folder, brokenId + ".json"), "{");
-    await assert.rejects(storage.documents.list(), /Cannot load document/);
+    const unreadable: string[] = [];
+    assert.deepEqual(
+      (await storage.documents.list(5000, id => unreadable.push(id))).map(doc => doc.id),
+      [newer.id, document.id],
+    );
+    assert.deepEqual(unreadable, [brokenId]);
+    await assert.rejects(storage.documents.get(brokenId), /Cannot load document/);
+    // An I/O failure is not a damaged lesson: never present a partial list as complete.
+    await mkdir(join(folder, randomUUID() + ".json"));
+    await assert.rejects(storage.documents.list(), /EISDIR/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

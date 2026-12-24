@@ -56,14 +56,17 @@ export async function handleLessonRequest(
       reply({ id: request.id, type: "jobs", jobs: await manager.list() });
       return true;
     case "listLessons": {
+      const unreadable = new Set<string>();
+      const report = (id: string) => void unreadable.add(id);
       const [documents, summaries] = await Promise.all([
-        storage.documents.list(500),
-        storage.jobs.listRecords(),
+        storage.documents.list(500, report),
+        storage.jobs.listRecords(report),
       ]);
       const byId = new Map(summaries.map(summary => [summary.documentId, summary]));
       reply({
         id: request.id,
         type: "lessons",
+        ...(unreadable.size ? { unreadable: [...unreadable].slice(0, 500) } : {}),
         lessons: documents.map(doc => ({
           documentId: doc.id,
           title: doc.source.title,

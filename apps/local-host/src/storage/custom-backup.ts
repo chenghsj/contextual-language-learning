@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { publishCustomDriveDocument, DriveContentConflict } from "../drive/api";
 import { validateFolder } from "./folders";
 import { contentHash, type CustomRepository } from "./custom";
+import { skipUnreadable } from "./unreadable";
 
 /** A per-document lock keeps retries from duplicating remote or local publication. */
 export function createCustomPublication(
@@ -180,25 +181,27 @@ export function createCustomPublication(
   async function schedule(accountId: string) {
     let count = 0;
     for (const listed of await repository.listJobs()) {
-      const added = await serialized(listed.summary.id, async () => {
-        const job = await repository.getJob(listed.summary.id);
-        const document = await repository.getDocument(listed.summary.id);
-        if (!job || !document || job.summary.status !== "completed") return false;
-        if (
-          job.summary.backup?.status === "backed-up" &&
-          job.summary.backup.accountId === accountId &&
-          job.summary.backup.revision === contentHash(JSON.stringify(document))
-        )
-          return false;
-        await repository.updateJob(job.summary.id, current => ({
-          ...current,
-          summary: {
-            ...current.summary,
-            backup: { status: "pending", accountId, updatedAt: new Date().toISOString() },
-          },
-        }));
-        return true;
-      });
+      const added = await skipUnreadable(listed.summary.id, () =>
+        serialized(listed.summary.id, async () => {
+          const job = await repository.getJob(listed.summary.id);
+          const document = await repository.getDocument(listed.summary.id);
+          if (!job || !document || job.summary.status !== "completed") return false;
+          if (
+            job.summary.backup?.status === "backed-up" &&
+            job.summary.backup.accountId === accountId &&
+            job.summary.backup.revision === contentHash(JSON.stringify(document))
+          )
+            return false;
+          await repository.updateJob(job.summary.id, current => ({
+            ...current,
+            summary: {
+              ...current.summary,
+              backup: { status: "pending", accountId, updatedAt: new Date().toISOString() },
+            },
+          }));
+          return true;
+        }),
+      );
       if (added) count++;
     }
     return count;

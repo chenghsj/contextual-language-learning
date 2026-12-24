@@ -32,6 +32,8 @@ export const HOST_PROTOCOL_VERSION = 19;
 const id = z.string().min(1).max(100);
 const uuid = z.string().uuid();
 const text = z.string().max(20_000);
+/** Saved files skipped because their content is damaged; readable siblings are still listed. */
+const unreadableIds = z.array(id).max(500).optional();
 const account = z.string().min(1).max(256);
 const agentInfo = z.object({
   id: z.string(),
@@ -147,6 +149,7 @@ export const HostMessageSchema = z.discriminatedUnion("type", [
   base.extend({
     type: z.literal("customDocuments"),
     documents: z.array(CustomContentSummarySchema).max(500),
+    unreadable: unreadableIds,
   }),
   base.extend({ type: z.literal("customDocumentChanged"), documentId: uuid }),
   base.extend({
@@ -209,7 +212,11 @@ export const HostMessageSchema = z.discriminatedUnion("type", [
     failed: z.array(z.object({ jobId: uuid, message: text })),
   }),
   base.extend({ type: z.literal("jobs"), jobs: z.array(JobSummarySchema) }),
-  base.extend({ type: z.literal("lessons"), lessons: z.array(lesson) }),
+  base.extend({
+    type: z.literal("lessons"),
+    lessons: z.array(lesson),
+    unreadable: unreadableIds,
+  }),
   base.extend({ type: z.literal("localLessonDeleted"), documentId: uuid }),
   base.extend({ type: z.literal("driveLessons"), lessons: z.array(driveLesson) }),
   base.extend({ type: z.literal("driveRestored"), documentId: uuid }),

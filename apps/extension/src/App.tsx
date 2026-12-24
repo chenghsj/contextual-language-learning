@@ -406,6 +406,8 @@ function AppContent() {
   const [lessonsBusy, setLessonsBusy] = useState(false);
   const [catalogError, setCatalogError] = useState("");
   const [catalogErrorAccountId, setCatalogErrorAccountId] = useState<string>();
+  const [unreadableLessons, setUnreadableLessons] = useState<string[]>([]);
+  const [unreadableCustom, setUnreadableCustom] = useState<string[]>([]);
   const [restoreBusy, setRestoreBusy] = useState<string | null>(null);
   const [destination, setDestination] = useState<Extract<Destination, { kind: "local" }>>({
     kind: "local",
@@ -1532,12 +1534,16 @@ function AppContent() {
       const local = await Promise.allSettled([
         nativeOnce({ id: crypto.randomUUID(), type: "listLessons" }).then(response => {
           if (response.type !== "lessons") throw new Error("Unexpected lesson catalog response");
-          if (version === catalogLoadIdRef.current) setLocalLessons(response.lessons);
+          if (version !== catalogLoadIdRef.current) return;
+          setLocalLessons(response.lessons);
+          setUnreadableLessons(response.unreadable ?? []);
         }),
         nativeOnce({ id: crypto.randomUUID(), type: "listCustomDocuments" }).then(response => {
           if (response.type !== "customDocuments")
             throw new Error("Unexpected custom catalog response");
-          if (version === catalogLoadIdRef.current) setLocalCustom(response.documents);
+          if (version !== catalogLoadIdRef.current) return;
+          setLocalCustom(response.documents);
+          setUnreadableCustom(response.unreadable ?? []);
         }),
       ]);
       if (version !== catalogLoadIdRef.current) return;
@@ -2881,6 +2887,7 @@ function AppContent() {
                 lessonsBusy={lessonsBusy}
                 catalogError={catalogError}
                 catalogErrorAccountId={catalogErrorAccountId}
+                unreadable={[...unreadableLessons, ...unreadableCustom]}
                 restoreBusy={restoreBusy}
                 generating={generating}
                 storageBusy={storageBusy}

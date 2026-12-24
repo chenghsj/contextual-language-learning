@@ -8,6 +8,12 @@ import {
   type CustomDocument,
   type CustomJobSnapshot,
 } from "@contextual/core";
+import {
+  UnreadableFileError,
+  isIoError,
+  skipUnreadable,
+  type UnreadableHandler,
+} from "./unreadable";
 
 export const customStorageRoot = () => join(defaultDocumentsFolder(), "custom-v1");
 const safeId = (id: string) => {
@@ -36,7 +42,8 @@ async function missing<T>(read: () => Promise<T>): Promise<T | null> {
     return await read();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
+    if (isIoError(error)) throw error;
+    throw new UnreadableFileError(error instanceof Error ? error.message : String(error));
   }
 }
 export interface CustomRepository {
@@ -46,9 +53,9 @@ export interface CustomRepository {
     id: string,
     change: (job: CustomJobSnapshot) => CustomJobSnapshot,
   ): Promise<CustomJobSnapshot>;
-  listJobs(): Promise<CustomJobSnapshot[]>;
+  listJobs(onUnreadable?: UnreadableHandler): Promise<CustomJobSnapshot[]>;
   getDocument(id: string): Promise<CustomDocument | null>;
-  listDocuments(): Promise<CustomDocument[]>;
+  listDocuments(onUnreadable?: UnreadableHandler): Promise<CustomDocument[]>;
   saveDocument(document: CustomDocument): Promise<void>;
   renameDocument(id: string, title: string): Promise<void>;
   deleteDocument(id: string): Promise<void>;
@@ -102,12 +109,17 @@ export class FileCustomRepository implements CustomRepository {
       return next;
     });
   }
-  async listJobs() {
+  async listJobs(onUnreadable?: UnreadableHandler) {
     await mkdir(join(this.root, "jobs"), { recursive: true, mode: 0o700 });
     const names = (await readdir(join(this.root, "jobs"))).filter(name =>
       /^[a-f0-9-]{36}\.json$/i.test(name),
     );
-    const jobs = await Promise.all(names.map(name => this.getJob(name.slice(0, -5))));
+    const jobs = await Promise.all(
+      names.map(name => {
+        const id = name.slice(0, -5);
+        return skipUnreadable(id, () => this.getJob(id), onUnreadable);
+      }),
+    );
     return jobs
       .filter((job): job is CustomJobSnapshot => job !== null)
       .sort((a, b) => b.summary.updatedAt.localeCompare(a.summary.updatedAt));
@@ -122,12 +134,14 @@ export class FileCustomRepository implements CustomRepository {
       return CustomDocumentSchema.parse({ ...metadata, markdown });
     });
   }
-  async listDocuments() {
+  async listDocuments(onUnreadable?: UnreadableHandler) {
     await mkdir(join(this.root, "documents"), { recursive: true, mode: 0o700 });
     const ids = (await readdir(join(this.root, "documents"))).filter(id =>
       /^[a-f0-9-]{36}$/i.test(id),
     );
-    const docs = await Promise.all(ids.map(id => this.getDocument(id)));
+    const docs = await Promise.all(
+      ids.map(id => skipUnreadable(id, () => this.getDocument(id), onUnreadable)),
+    );
     return docs
       .filter((doc): doc is CustomDocument => doc !== null)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));

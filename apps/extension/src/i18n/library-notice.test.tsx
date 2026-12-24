@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LibraryErrorNotice } from "../components/library-error-notice";
+import { LibraryUnreadableNotice } from "../components/library-unreadable-notice";
 import { libraryNoticeCopy } from "./library-notice";
 
 test("expired authorization explains the recovery without exposing diagnostics by default", () => {
@@ -45,4 +46,16 @@ test("ordinary catalog errors offer retry and do not claim that local lessons ex
   assert.ok(html.includes(ui.retry));
   assert.equal(html.includes(ui.authTitle), false);
   assert.equal(html.includes(ui.localAvailable), false);
+});
+
+test("damaged local items are counted once in every language", () => {
+  for (const locale of ["en", "zh-TW", "zh-CN", "ja", "ko"] as const) {
+    const ui = libraryNoticeCopy(locale);
+    const html = renderToStaticMarkup(
+      <LibraryUnreadableNotice locale={locale} ids={["one", "two", "one"]} />,
+    );
+    assert.ok(html.includes(ui.unreadableTitle.replace("{count}", "2")));
+    assert.ok(html.includes(ui.unreadableDescription));
+    assert.ok(html.includes(ui.details));
+  }
 });
