@@ -63,22 +63,23 @@ async function downloadRuntime(platform, arch, temporary) {
     await rm(archive, { force: true });
     throw new Error("Node runtime SHA256 verification failed: " + filename);
   }
-  if (platform === "win32") {
-    if (process.platform === "win32") {
-      await exec("powershell.exe", [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "Expand-Archive -LiteralPath " +
-          psQuote(archive) +
-          " -DestinationPath " +
-          psQuote(temporary),
-      ]);
-    } else await exec("unzip", ["-q", archive, "-d", temporary]);
-  } else await exec("tar", ["-xzf", archive, "-C", temporary]);
+  const members = [platform === "win32" ? "node.exe" : "bin/node", "LICENSE"].map(
+    name => basename + "/" + name,
+  );
+  if (platform !== "win32") await exec("tar", ["-xzf", archive, "-C", temporary, ...members]);
+  else if (process.platform === "win32")
+    // Windows' own bsdtar reads ZIP files; a GNU tar earlier on PATH does not.
+    await exec(join(process.env.SystemRoot, "System32/tar.exe"), [
+      "-xf",
+      archive,
+      "-C",
+      temporary,
+      ...members,
+    ]);
+  else await exec("unzip", ["-q", archive, ...members, "-d", temporary]);
   return {
-    node: join(temporary, basename, platform === "win32" ? "node.exe" : "bin/node"),
-    license: join(temporary, basename, "LICENSE"),
+    node: join(temporary, members[0]),
+    license: join(temporary, members[1]),
   };
 }
 
@@ -279,7 +280,8 @@ export async function buildHostSetup(options) {
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        "Compress-Archive -Path " +
+        // Archive errors are otherwise non-terminating and leave a partial result.
+        "$ErrorActionPreference = 'Stop'; Compress-Archive -Path " +
           psQuote(join(stage, "*")) +
           " -DestinationPath " +
           psQuote(path),

@@ -34,7 +34,10 @@ if (platform === "win32") {
   await run("powershell.exe", [
     "-NoProfile",
     "-Command",
-    "Expand-Archive -LiteralPath " + psQuote(archive) + " -DestinationPath " + psQuote(extracted),
+    "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath " +
+      psQuote(archive) +
+      " -DestinationPath " +
+      psQuote(extracted),
   ]);
 } else await run("unzip", ["-q", archive, "-d", extracted]);
 const root =
