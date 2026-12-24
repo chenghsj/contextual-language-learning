@@ -156,3 +156,71 @@ jobs:
           node scripts/uninstall-host.mjs --browser edge
           test ! -e "$HOME/Library/Application Support/Microsoft Edge/NativeMessagingHosts/dev.contextual.language_learning.json"
           test ! -e "$HOME/Library/Application Support/Contextual Language Learning/native-host"
+
+  ios:
+    name: iOS build and tests (${{ matrix.device }})
+    runs-on: macos-26
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: iPhone 17
+            id: iphone
+          - device: iPad Pro 11-inch (M5)
+            id: ipad
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The app's build phase fingerprints the bundled contract against these sources.
+      - run: pnpm install --no-frozen-lockfile
+      - run: node apps/ios/scripts/build-contract.mjs --check
+      - name: Build app and tests
+        env:
+          DESTINATION: platform=iOS Simulator,name=${{ matrix.device }},OS=latest
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild build-for-testing \
+            -project apps/ios/ContextualLearning.xcodeproj \
+            -scheme ContextualLearning \
+            -destination "$DESTINATION" \
+            -derivedDataPath "$RUNNER_TEMP/ios-build" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            CODE_SIGNING_ALLOWED=NO | xcbeautify --renderer github-actions
+      - name: Run unit and UI tests
+        env:
+          DESTINATION: platform=iOS Simulator,name=${{ matrix.device }},OS=latest
+        run: |
+          set -o pipefail
+          # UI tests need the on-screen keyboard.
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          xcodebuild test-without-building \
+            -project apps/ios/ContextualLearning.xcodeproj \
+            -scheme ContextualLearning \
+            -destination "$DESTINATION" \
+            -derivedDataPath "$RUNNER_TEMP/ios-build" \
+            -resultBundlePath "$RUNNER_TEMP/ios-tests.xcresult" \
+            -parallel-testing-enabled NO \
+            -collect-test-diagnostics never \
+            CODE_SIGNING_ALLOWED=NO | xcbeautify --renderer github-actions
+      - name: Export screenshots
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -d "$RUNNER_TEMP/ios-tests.xcresult" ]; then
+            xcrun xcresulttool export attachments \
+              --path "$RUNNER_TEMP/ios-tests.xcresult" \
+              --output-path "$RUNNER_TEMP/ios-screenshots"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: ios-screenshots-${{ matrix.id }}
+          path: ${{ runner.temp }}/ios-screenshots
+          if-no-files-found: ignore
+          retention-days: 7
