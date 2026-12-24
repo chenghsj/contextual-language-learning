@@ -12,6 +12,7 @@ final class FavoriteContractTests: XCTestCase {
         let collectionID: String
         let records: [Record]
         let custom: Record
+        let flagged: Record
     }
 
     func testNativeCatalogProjectionMatchesRemoveWinsAndCausalReadd() async throws {
@@ -68,6 +69,30 @@ final class FavoriteContractTests: XCTestCase {
         XCTAssertTrue(custom.markdown?.contains("ありがとう") == true)
         let customList = try await project([fixture.custom], fixture, engine)
         XCTAssertEqual(customList.count, 1)
+    }
+
+    func testUnresolvedReviewFindingsReachTheirSentence() async throws {
+        let fixture = try corpus()
+        let engine = ContractEngine()
+        let flagged = try await engine.importPayload(
+            payload(fixture.flagged, fixture.collectionID))
+        let scene = try XCTUnwrap(flagged.scenes.first)
+        XCTAssertEqual(scene.notices?.count, 2)
+        XCTAssertEqual(scene.notices?.last?.details, ["Unresolved title"])
+        let rows = scene.groups.flatMap(\.rows)
+        XCTAssertEqual(rows.first?.notices, [])
+        XCTAssertEqual(
+            rows.last?.notices?.flatMap(\.details), ["Unresolved translations/1/text"])
+        let clean = try await engine.importPayload(
+            payload(fixture.records[0], fixture.collectionID))
+        XCTAssertEqual(clean.scenes.first?.notices, [])
+    }
+
+    func testMaterialsSavedBeforeNoticesStillDecode() throws {
+        let row = try JSONDecoder().decode(
+            ReaderRow.self,
+            from: Data(#"{"id":"a","text":"b","translation":"c","pronunciation":[]}"#.utf8))
+        XCTAssertNil(row.notices)
     }
 
     func testTamperedSnapshotCannotMatchCatalog() async throws {

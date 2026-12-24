@@ -11,6 +11,7 @@
 ## 模組責任
 
 - `packages/core/src/favorites-schema-v1.ts` 固定保存格式，不匯入目前生成版本判斷。
+- 情境快照的 `qualityConcerns` 只在場景有未解決的審查疑慮時寫入；沒有疑慮的快照與原格式相同。不認得此欄位的舊版會拒絕讀取該筆收藏，因此各裝置都需更新。
 - `packages/core/src/favorites.ts` 定義契約、擷取引用閉包、純版本合併及 Reader 輸入轉換。
 - `apps/local-host/src/favorites/service.ts` 負責持久操作、集合、分頁、重試、同步設定與匯入。
 - `apps/local-host/src/drive/favorites.ts` 負責完整分頁、驗證與預產 ID 上傳，重用既有 OAuth HTTP 基礎。

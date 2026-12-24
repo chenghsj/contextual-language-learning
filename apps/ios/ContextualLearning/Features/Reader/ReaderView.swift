@@ -408,6 +408,7 @@ struct ReaderView: View {
             Text(scene.context).font(.subheadline).foregroundStyle(palette.secondaryText)
                 .textSelection(
                     .enabled)
+            ReaderNotices(notices: scene.notices, identifier: "scene-notice-" + scene.id)
             if let link = scene.netflixPlaybackLink {
                 NetflixPlaybackNotice(
                     link: link, identifier: "open-netflix-source", prepare: preparePlayback)
@@ -467,6 +468,7 @@ struct ReaderGroupView: View {
                         )
                         .accessibilityIdentifier("translation-" + row.id)
                     }
+                    ReaderNotices(notices: row.notices, identifier: "row-notice-" + row.id)
                     SentenceSpeechButton(
                         row: row, groupID: group.id, language: language, speech: speech)
                     if let link = row.playbackLink {
@@ -503,6 +505,30 @@ struct ReaderGroupView: View {
         .padding(ReaderColumn.textInset)
         .background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.divider))
+    }
+}
+
+struct ReaderNotices: View {
+    let notices: [ReaderNotice]?
+    let identifier: String
+    @Environment(\.appPalette) private var palette
+
+    var body: some View {
+        ForEach(notices ?? [], id: \.self) { notice in
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(palette.accent).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(notice.text)
+                    ForEach(notice.details, id: \.self) {
+                        Text($0).foregroundStyle(palette.secondaryText)
+                    }
+                }
+            }
+            .font(.subheadline)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(identifier)
+        }
     }
 }
 

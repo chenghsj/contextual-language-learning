@@ -289,3 +289,62 @@ test("Netflix favorite snapshots retain external scene and row links", () => {
     scene.untranslatedGroups[0].rows[0].playbackLink,
   );
 });
+
+test("unresolved review findings reach the lesson and its favorite with the same zh-TW notices", () => {
+  const corpus = JSON.parse(
+    readFileSync(
+      new URL("../ContextualLearningTests/Fixtures/favorite-corpus.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const open = (record: { catalog: { text: string }; operation: string }) => {
+    const { collectionId, key } = JSON.parse(record.operation);
+    return JSON.parse(
+      importFavoriteJSON(
+        JSON.stringify({
+          collectionID: collectionId,
+          key,
+          catalog: record.catalog.text,
+          operation: record.operation,
+        }),
+      ),
+    ).scenes[0];
+  };
+  const favorite = open(corpus.flagged);
+  assert.match(favorite.notices[0].text, /沒有完成/);
+  assert.deepEqual(favorite.notices[1].details, ["Unresolved title"]);
+  for (const mode of [favorite.groups, favorite.untranslatedGroups]) {
+    const rows = mode.flatMap(group => group.rows);
+    assert.deepEqual(rows[0].notices, []);
+    assert.deepEqual(rows[1].notices, [
+      { text: "這句可能有誤：翻譯或意思", details: ["Unresolved translations/1/text"] },
+    ]);
+  }
+  assert.deepEqual(open(corpus.records[0]).notices, []);
+  assert.equal(corpus.records[0].operation.includes("qualityConcerns"), false);
+
+  const document = fixture();
+  const scene = document.sections[0];
+  document.execution!.compactQualityVersion = "compact-source-review-2";
+  document.execution!.qualityReports = [
+    {
+      batchId: "review",
+      sceneId: scene.id,
+      draftHash: "a".repeat(64),
+      reviewed: true,
+      repaired: false,
+      issues: [
+        {
+          severity: "error",
+          type: "mistranslation",
+          path: "/scenes/0/section/translations/0/text",
+          sourceSpans: [{ cueId: scene.cueIds[0], start: 0, end: 1 }],
+          description: "Wrong actor",
+        },
+      ],
+    },
+  ];
+  const lesson = project(document).scenes[0];
+  assert.deepEqual(lesson.notices, []);
+  assert.deepEqual(lesson.groups[0].rows[0].notices[0].details, ["Wrong actor"]);
+});

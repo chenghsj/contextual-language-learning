@@ -261,9 +261,38 @@ const customRecord = FavoriteRecordSchema.parse({
   snapshot: captureCustomFavorite(custom, capturedAt, "custom-revision"),
 });
 const customPacked = pack(customRecord, 3);
+const flaggedDocument = structuredClone(favoriteDocument);
+flaggedDocument.execution!.compactQualityVersion = "compact-source-review-2";
+flaggedDocument.execution!.qualityReports = [
+  {
+    batchId: "review",
+    sceneId: origin.sceneId,
+    draftHash: "a".repeat(64),
+    reviewed: false,
+    repaired: false,
+    issues: ["title", "translations/1/text"].map(field => ({
+      severity: "error" as const,
+      type: "mistranslation" as const,
+      path: "/scenes/0/section/" + field,
+      sourceSpans: [{ cueId: flaggedDocument.sections[0].cueIds[0], start: 0, end: 1 }],
+      description: "Unresolved " + field,
+    })),
+  },
+];
+const flagged = pack(
+  FavoriteRecordSchema.parse({
+    ...common,
+    operationId: "d8ce3414-b268-4b62-a6f8-1628b0c5c774",
+    writerId: writerA,
+    version: { [writerA]: 1 },
+    action: "add",
+    snapshot: captureFavorite(flaggedDocument, origin.sceneId, capturedAt, "revision"),
+  }),
+  4,
+);
 writeFileSync(
   new URL("../ContextualLearningTests/Fixtures/favorite-corpus.json", import.meta.url),
-  JSON.stringify({ collectionID, records, custom: customPacked }, null, 2) + "\n",
+  JSON.stringify({ collectionID, records, custom: customPacked, flagged }, null, 2) + "\n",
 );
 writeFileSync(
   new URL("../ContextualLearningTests/Fixtures/custom-document.json", import.meta.url),

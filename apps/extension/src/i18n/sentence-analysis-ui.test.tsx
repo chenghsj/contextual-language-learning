@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import type { LearningProfile, ExpressionOccurrence } from "@contextual/core";
+import {
+  captureFavorite,
+  favoriteReaderDocument,
+  type FavoriteReaderDocument,
+  type LearningProfile,
+  type ExpressionOccurrence,
+} from "@contextual/core";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   pretendToBeVisual: true,
@@ -956,7 +962,10 @@ test("unresolved source-review findings appear beside their sentence in every UI
       issue("/scenes/0/section/title", "Title invents an event"),
     ],
   };
-  const render = async (document: typeof doc, locale: "zh-TW" | "zh-CN" | "en" | "ja" | "ko") => {
+  const render = async (
+    document: typeof doc | FavoriteReaderDocument,
+    locale: "zh-TW" | "zh-CN" | "en" | "ja" | "ko",
+  ) => {
     const container = dom.window.document.createElement("div");
     dom.window.document.body.append(container);
     const root = createRoot(container);
@@ -992,6 +1001,12 @@ test("unresolved source-review findings appear beside their sentence in every UI
     compactQualityVersion: "compact-source-review-2",
     qualityReports: [report],
   };
+  // The favorite is opened from its own snapshot, without the lesson's generation record.
+  const favorite = favoriteReaderDocument(
+    captureFavorite(doc, scene.id, doc.createdAt, "revision"),
+    doc.id,
+  );
+  assert.deepEqual((await render(favorite, "zh-TW")).texts, (await render(doc, "zh-TW")).texts);
   const labels = new Set<string>();
   for (const locale of ["zh-TW", "zh-CN", "en", "ja", "ko"] as const) {
     const shown = await render(doc, locale);

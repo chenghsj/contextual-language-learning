@@ -79,6 +79,7 @@ struct ReaderScene: Codable, Sendable, Identifiable, Hashable {
     let groups: [ReaderGroup]
     let untranslatedGroups: [ReaderGroup]
     var playbackLink: ExternalPlaybackLink? = nil
+    var notices: [ReaderNotice]? = nil
 
     var netflixPlaybackLink: ExternalPlaybackLink? {
         if let playbackLink, playbackLink.platform == .netflix { return playbackLink }
@@ -102,6 +103,13 @@ struct ReaderRow: Codable, Sendable, Identifiable, Hashable {
     let translation: String
     let pronunciation: [Pronunciation]
     var playbackLink: ExternalPlaybackLink? = nil
+    var notices: [ReaderNotice]? = nil
+}
+
+/// An unresolved AI review finding. Absent from materials and reviews saved by earlier versions.
+struct ReaderNotice: Codable, Sendable, Hashable {
+    let text: String
+    let details: [String]
 }
 
 struct ExternalPlaybackLink: Codable, Sendable, Hashable {

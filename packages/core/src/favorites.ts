@@ -8,6 +8,7 @@ import {
   type CustomFavoriteSnapshot,
 } from "./favorites-schema-v1";
 import type { CustomDocument } from "./custom";
+import { sceneQualityConcerns } from "./quality-concerns";
 import type { LearningDocument } from "./schema";
 export {
   FavoriteSnapshotSchema,
@@ -219,6 +220,7 @@ export function validateFavoriteSnapshot(snapshot: FavoriteSnapshot): FavoriteSn
     ...snapshot.scene.context.evidenceCueIds,
     ...snapshot.scene.translations.map(t => t.cueId),
     ...(snapshot.scene.pronunciations ?? []).map(p => p.cueId),
+    ...Object.keys(snapshot.qualityConcerns?.cues ?? {}),
   ]);
   for (const u of utterances) {
     checkCues([...u.cueIds, ...u.contextCueIds]);
@@ -309,6 +311,8 @@ export function captureFavorite(
       i.sourceForms.flatMap(f => [...f.cueIds, ...f.sourceSpans.map(s => s.cueId)]),
     ),
   ]);
+  const concerns: SceneFavoriteSnapshot["qualityConcerns"] = sceneQualityConcerns(document, scene);
+  const flagged = concerns.incomplete || concerns.scene.length || Object.keys(concerns.cues).length;
   const snapshot = SceneFavoriteSnapshotSchema.parse({
     snapshotVersion: 1,
     origin: { documentId: document.id, sceneId, documentRevision, capturedAt },
@@ -333,6 +337,7 @@ export function captureFavorite(
     scenePlaybackOverrides: Object.fromEntries(
       Object.entries(document.scenePlaybackOverrides ?? {}).filter(([id]) => id === sceneId),
     ),
+    ...(flagged ? { qualityConcerns: concerns } : {}),
   });
   validateFavoriteSnapshot(snapshot);
   return snapshot;
@@ -400,7 +405,7 @@ export function favoriteText(snapshot: FavoriteSnapshot): {
   };
 }
 export type FavoriteReaderDocument = Omit<LearningDocument, "generation" | "execution"> & {
-  execution: { pronunciationDiagnostics: SceneFavoriteSnapshot["pronunciationDiagnostics"] };
+  execution: Pick<SceneFavoriteSnapshot, "pronunciationDiagnostics" | "qualityConcerns">;
 };
 export function favoriteReaderDocument(
   snapshot: SceneFavoriteSnapshot,
@@ -418,6 +423,9 @@ export function favoriteReaderDocument(
     reusableItems: snapshot.reusableItems,
     playbackOverrides: snapshot.playbackOverrides,
     scenePlaybackOverrides: snapshot.scenePlaybackOverrides,
-    execution: { pronunciationDiagnostics: snapshot.pronunciationDiagnostics },
+    execution: {
+      pronunciationDiagnostics: snapshot.pronunciationDiagnostics,
+      ...(snapshot.qualityConcerns ? { qualityConcerns: snapshot.qualityConcerns } : {}),
+    },
   };
 }

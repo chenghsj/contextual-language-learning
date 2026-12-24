@@ -13,7 +13,10 @@ type ReviewedDocument = {
   execution?: Pick<
     NonNullable<LearningDocument["execution"]>,
     "compactQualityVersion" | "qualityReports"
-  >;
+  > & {
+    /** Findings already located when the scene was saved as a favorite. */
+    qualityConcerns?: SceneQualityConcerns;
+  };
 };
 
 /** Locate unresolved source-review errors beside the sentences they affect. Display only. */
@@ -21,6 +24,7 @@ export function sceneQualityConcerns(
   document: ReviewedDocument,
   scene: LearningSceneV7,
 ): SceneQualityConcerns {
+  if (document.execution?.qualityConcerns) return document.execution.qualityConcerns;
   const result: SceneQualityConcerns = { incomplete: false, scene: [], cues: {} };
   // Retired batch reviews used the same field with different paths and meaning.
   if (!document.execution?.compactQualityVersion) return result;

@@ -246,6 +246,23 @@ export const PronunciationDiagnosticSchema = z
   .strict();
 export type PronunciationDiagnostic = z.infer<typeof PronunciationDiagnosticSchema>;
 
+const SavedQualityConcernSchema = z
+  .object({
+    type: z.enum([
+      "mistranslation",
+      "unsupported_inference",
+      "invalid_construction",
+      "example_mismatch",
+      "uncertainty_bypass",
+      "unit_boundary",
+      "redundancy",
+      "verbosity",
+      "style",
+    ]),
+    description: z.string().min(1).max(1000),
+  })
+  .strict();
+
 export const SceneFavoriteSnapshotSchema = z
   .object({
     snapshotVersion: z.literal(1),
@@ -267,6 +284,15 @@ export const SceneFavoriteSnapshotSchema = z
     pronunciationDiagnostics: z.array(PronunciationDiagnosticSchema).max(20000),
     playbackOverrides: z.record(z.string(), PlaybackOverrideSchema),
     scenePlaybackOverrides: z.record(z.string().uuid(), PlaybackOverrideSchema),
+    /** Written only when a finding exists: readers without this field reject the snapshot. */
+    qualityConcerns: z
+      .object({
+        incomplete: z.boolean(),
+        scene: z.array(SavedQualityConcernSchema).max(100),
+        cues: z.record(z.string(), z.array(SavedQualityConcernSchema).max(100)),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type SceneFavoriteSnapshot = z.infer<typeof SceneFavoriteSnapshotSchema>;

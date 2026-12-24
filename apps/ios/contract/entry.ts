@@ -10,6 +10,9 @@ import {
   cuePlaybackWindow,
   scenePlaybackWindow,
 } from "../../extension/src/video/reader-playback";
+import { qualityConcernCopy, qualityConcernLabel } from "../../extension/src/i18n/quality-concerns";
+import { sceneQualityConcerns } from "../../../packages/core/src/quality-concerns";
+import type { QualityConcern } from "../../../packages/core/src/quality-concerns";
 import type { SourceSpan } from "../../../packages/core/src/explanations";
 import {
   FavoriteRecordSchema,
@@ -121,6 +124,20 @@ function sourceText(document: ReaderDocument, spans: SourceSpan[]) {
     .join("");
 }
 
+const notice = (concerns: QualityConcern[], place: "sentence" | "scene") => ({
+  text: qualityConcernLabel("zh-TW", concerns, place),
+  details: [...new Set(concerns.map(concern => concern.description))],
+});
+
+/** Scene-level review notices, using the extension's zh-TW wording. */
+function sceneNotices(document: ReaderDocument, scene: LearningSceneV7) {
+  const concerns = sceneQualityConcerns(document, scene);
+  return [
+    ...(concerns.incomplete ? [{ text: qualityConcernCopy("zh-TW").incomplete, details: [] }] : []),
+    ...(concerns.scene.length ? [notice(concerns.scene, "scene")] : []),
+  ];
+}
+
 function groups(
   document: PlaybackDocument,
   scene: LearningSceneV7,
@@ -128,6 +145,7 @@ function groups(
   playback: ReturnType<typeof playbackProjection>,
 ) {
   const presentation = readerPresentation(document, scene, translationVisible);
+  const concerns = sceneQualityConcerns(document, scene);
   return presentation.groups.map(group => ({
     id: group.id,
     rows: group.sourceCueIds.map(cueId => ({
@@ -136,6 +154,7 @@ function groups(
       translation: scene.translations.find(value => value.cueId === cueId)?.text ?? "",
       pronunciation: scene.pronunciations?.find(value => value.cueId === cueId)?.segments ?? [],
       playbackLink: playback.row(cueId),
+      notices: concerns.cues[cueId] ? [notice(concerns.cues[cueId], "sentence")] : [],
     })),
     analyses: group.analyses.map(analysis => ({
       id: analysis.id,
@@ -215,6 +234,7 @@ export function importJSON(
       id: scene.id,
       title: scene.title,
       context: scene.context.text,
+      notices: sceneNotices(document, scene),
       playbackLink: playback.scene(scene),
       groups: groups(document, scene, true, playback),
       untranslatedGroups: groups(document, scene, false, playback),
@@ -314,6 +334,7 @@ export function importFavoriteJSON(text: string) {
         id: snapshot.scene.id,
         title: snapshot.scene.title,
         context: snapshot.scene.context.text,
+        notices: sceneNotices(document, snapshot.scene),
         playbackLink: playback.scene(snapshot.scene),
         groups: groups(document, snapshot.scene, true, playback),
         untranslatedGroups: groups(document, snapshot.scene, false, playback),

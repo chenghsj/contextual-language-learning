@@ -1,5 +1,6 @@
 import { hasUncertaintyDisclosure } from "./source-uncertainty";
 import type { LearningSceneV7, LearningDocument, ReusableItem } from "./schema";
+import type { SceneQualityConcerns } from "./quality-concerns";
 type LearningUtterance = LearningSceneV7["utterances"][number];
 export type ReaderDocument = Pick<LearningDocument, "cues" | "points" | "reusableItems"> & {
   execution?: Pick<
@@ -9,7 +10,7 @@ export type ReaderDocument = Pick<LearningDocument, "cues" | "points" | "reusabl
     | "pronunciationDiagnostics"
     | "compactQualityVersion"
     | "qualityReports"
-  >;
+  > & { qualityConcerns?: SceneQualityConcerns };
 };
 const equivalentId = (id: string, groups: string[][] = []) =>
   groups.find(g => g.includes(id))?.[0] ?? id;

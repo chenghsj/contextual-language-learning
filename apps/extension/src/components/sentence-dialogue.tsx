@@ -271,8 +271,7 @@ export function SentenceDialogue({
     </p>
   );
   const concerns = useMemo(
-    // Favorites save a scene without its generation record, so they carry no review findings.
-    () => sceneQualityConcerns("generation" in document ? document : {}, sourceScene),
+    () => sceneQualityConcerns(document, sourceScene),
     [document, sourceScene],
   );
   const groups = scene.groups.filter(g => g.analyses.length);
