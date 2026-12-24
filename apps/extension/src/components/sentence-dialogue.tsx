@@ -6,9 +6,11 @@ import React, {
   useState,
   type ReactNode,
 } from "react";
-import { ChevronDown, Play } from "lucide-react";
+import { ChevronDown, Play, TriangleAlert } from "lucide-react";
 import {
   readerPresentation,
+  sceneQualityConcerns,
+  type QualityConcern,
   type ReaderGroup,
   subtitleSpeechText,
   type ReaderAnalysis,
@@ -22,6 +24,7 @@ import {
   type ExpressionOccurrence,
 } from "@contextual/core";
 import { pronunciationDiagnosticCopy } from "../i18n/pronunciation-diagnostics";
+import { qualityConcernCopy, qualityConcernLabel } from "../i18n/quality-concerns";
 import type { UiLocale } from "../i18n/messages";
 import { contextualReaderMessages } from "../i18n/contextual-reader";
 import { sentenceAnalysisCopy } from "../i18n/sentence-analysis";
@@ -177,6 +180,25 @@ function Occurrences({
   );
 }
 
+function QualityNotice({ text, details = [] }: { text: string; details?: QualityConcern[] }) {
+  return (
+    <div
+      className="mt-1 flex items-start gap-1.5 text-ui-label leading-relaxed text-foreground"
+      data-ui="quality-concern"
+    >
+      <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-primary" />
+      <div className="min-w-0 wrap-anywhere">
+        <p>{text}</p>
+        {details.map((concern, index) => (
+          <p key={index} className="text-muted-foreground">
+            {concern.description}
+          </p>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 type Props = {
   document: LearningDocument | FavoriteReaderDocument;
   scene: LearningSceneV7;
@@ -247,6 +269,11 @@ export function SentenceDialogue({
     >
       {pronunciationDiagnosticCopy(locale).missing}
     </p>
+  );
+  const concerns = useMemo(
+    // Favorites save a scene without its generation record, so they carry no review findings.
+    () => sceneQualityConcerns("generation" in document ? document : {}, sourceScene),
+    [document, sourceScene],
   );
   const groups = scene.groups.filter(g => g.analyses.length);
   const groupByCue = new Map(
@@ -675,6 +702,13 @@ export function SentenceDialogue({
           {toolbarActions}
         </div>
       </div>
+      {concerns.incomplete && <QualityNotice text={qualityConcernCopy(locale).incomplete} />}
+      {concerns.scene.length > 0 && (
+        <QualityNotice
+          text={qualityConcernLabel(locale, concerns.scene, "scene")}
+          details={concerns.scene}
+        />
+      )}
       <div className="grid gap-2" data-ui="dialogue-utterances">
         {blocks.map(({ cueIds, group }) => {
           const firstId = cueIds[0];
@@ -885,6 +919,12 @@ export function SentenceDialogue({
                           <p className="mt-1 text-ui-body text-muted-foreground">
                             {translation.text}
                           </p>
+                        )}
+                        {concerns.cues[id] && (
+                          <QualityNotice
+                            text={qualityConcernLabel(locale, concerns.cues[id], "sentence")}
+                            details={concerns.cues[id]}
+                          />
                         )}
                       </div>
                       <div

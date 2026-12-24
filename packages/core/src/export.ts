@@ -1,3 +1,4 @@
+import { sceneQualityConcerns, type QualityConcern } from "./quality-concerns";
 import type { LearningDocument, PronunciationSegment } from "./schema";
 import { explanationPreferences } from "./explanations";
 import { findExpressionOccurrences } from "./expression-occurrences";
@@ -30,6 +31,9 @@ export function compactStudyExport<T extends LearningDocument>(doc: T): T {
   return { ...doc, cues: [...doc.cues] };
 }
 
+const concernLine = (concern: QualityConcern) =>
+  "> ⚠ Possible error (AI review): " + safeMarkdown(concern.description);
+
 function learningPointsMarkdown(doc: import("./schema").LearningDocumentV7): string {
   const diagnostics = doc.execution?.pronunciationDiagnostics ?? [];
   const warnings = diagnostics.filter(d => d.action === "omitted");
@@ -53,6 +57,10 @@ function learningPointsMarkdown(doc: import("./schema").LearningDocumentV7): str
     );
   for (const scene of doc.sections) {
     parts.push("## " + safeMarkdown(scene.title), "", safeMarkdown(scene.context.text), "");
+    const concerns = sceneQualityConcerns(doc, scene);
+    if (concerns.incomplete)
+      parts.push("> ⚠ The AI source review was not completed for this scene.", "");
+    for (const concern of concerns.scene) parts.push(concernLine(concern), "");
     const view = readerPresentation(doc, scene);
     for (const group of view.groups) {
       for (const id of group.sourceCueIds) {
@@ -64,6 +72,7 @@ function learningPointsMarkdown(doc: import("./schema").LearningDocumentV7): str
           scene.pronunciations?.find(p => p.cueId === id)?.segments,
         );
         if (reading) parts.push("> Pronunciation: " + pronunciationText(reading));
+        for (const concern of concerns.cues[id] ?? []) parts.push(concernLine(concern));
       }
       for (const u of group.analyses) {
         if (group.analyses.length > 1 && u.title)

@@ -8,6 +8,7 @@ import { pointsFixture } from "../../../../packages/core/test/learning-points-fi
 import {
   compactDocument,
   readerScene,
+  sceneQualityConcerns,
   validateLearningDocumentV7,
   type GenerationRequest,
 } from "@contextual/core";
@@ -99,7 +100,7 @@ async function harness(failSecond = false) {
           sourceUnits: f.input.scene.utterances.map(({ id, sourceSpans }) => ({ id, sourceSpans })),
         };
       } else {
-        const data = JSON.parse(prompt.split("Quoted data:\n")[1]);
+        const data = JSON.parse(prompt.split("Quoted data:\n")[1].split("\nVALIDATION REPAIR:")[0]);
         raw = {
           pointGroups: [[data.scenes[0].points[0].id, data.scenes[1].points[0].id]],
           itemGroups: [],
@@ -181,7 +182,7 @@ test("automatic source review repairs a mistranslation before committing the doc
     await rm(h.root, { recursive: true, force: true });
   }
 });
-test("an unrepairable source issue blocks publication and is not paid again on resume", async () => {
+test("an unrepairable source issue completes the lesson and flags its sentence without a recheck", async () => {
   const h = await harness();
   const generate = h.deps.generateText!;
   let reviews = 0;
@@ -202,20 +203,27 @@ test("an unrepairable source issue blocks publication and is not paid again on r
     return { ...response, text: JSON.stringify(raw) };
   };
   try {
-    await assert.rejects(h.manager.start(h.request.id, h.request), /cannot be safely repaired/);
-    assert.equal(await h.storage.documents.get(h.request.id), null);
-    const saved = await h.storage.jobs.get(h.request.id);
-    assert.equal(saved!.summary.status, "failed");
-    assert.equal(saved!.summary.readySceneIds!.length, 2);
-    assert.equal(saved!.compactPlan!.reconciliation!.qualityAccepted, false);
+    const doc = await h.manager.start(h.request.id, h.request);
+    const saved = (await h.storage.jobs.get(h.request.id))!;
+    assert.equal(saved.summary.status, "completed");
+    assert.equal(saved.summary.completed, saved.summary.total);
+    const state = saved.compactPlan!.reconciliation!;
+    assert.equal(state.qualityOutcome, "flagged");
+    assert.equal(state.qualityAccepted, false);
+    const concerns = sceneQualityConcerns(doc, doc.sections[0]);
+    assert.equal(concerns.incomplete, false);
+    assert.deepEqual(Object.keys(concerns.cues), [h.request.cues[0].id]);
+    assert.deepEqual(sceneQualityConcerns(doc, doc.sections[1]).cues, {});
+    // Without corrections there is nothing to recheck, so no extra paid call.
+    assert.ok(!doc.execution!.calls.some(call => call.step === "quality-recheck"));
+    // An unfinished review still cannot be declared complete.
     await assert.rejects(
-      h.storage.jobs.update(h.request.id, j => ({
-        ...j,
-        summary: { ...j.summary, status: "completed", documentId: j.summary.id },
-      })),
-      /Incomplete compact job/,
+      h.storage.jobs.update(h.request.id, j => {
+        delete j.compactPlan!.reconciliation!.qualityOutcome;
+        return j;
+      }),
+      /Incomplete compact job|progress mismatch/,
     );
-    await assert.rejects(h.manager.resume(h.request.id, h.request.id), /cannot be safely repaired/);
     assert.equal(reviews, 1);
   } finally {
     await rm(h.root, { recursive: true, force: true });
@@ -277,7 +285,7 @@ test("cancelled semantic recheck resumes its received response without repeating
     await rm(h.root, { recursive: true, force: true });
   }
 });
-test("a failed semantic recheck stops after one correction and does not repeat on resume", async () => {
+test("a failed semantic recheck publishes one correction with the sentence flagged", async () => {
   const h = await harness();
   const generate = h.deps.generateText!;
   let checks = 0;
@@ -303,12 +311,127 @@ test("a failed semantic recheck stops after one correction and does not repeat o
     return response;
   };
   try {
-    await assert.rejects(h.manager.start(h.request.id, h.request), /recheck still has errors/);
-    assert.equal(await h.storage.documents.get(h.request.id), null);
-    await assert.rejects(h.manager.resume(h.request.id, h.request.id), /recheck still has errors/);
+    const doc = await h.manager.start(h.request.id, h.request);
     assert.equal(checks, 1);
-    const saved = await h.storage.jobs.get(h.request.id);
-    assert.equal(saved!.execution!.qualityReports![0].issues.length, 1);
+    assert.equal(doc.sections[0].translations[0].text, "Insufficient correction");
+    assert.equal(doc.execution!.qualityReports![0].issues.length, 1);
+    assert.deepEqual(sceneQualityConcerns(doc, doc.sections[0]).cues, {
+      [h.request.cues[0].id]: [{ type: "mistranslation", description: "Still incorrect." }],
+    });
+  } finally {
+    await rm(h.root, { recursive: true, force: true });
+  }
+});
+for (const scenario of ["partly-usable", "unusable", "bad-recheck"] as const)
+  test(`a malformed source review never discards the finished lesson (${scenario})`, async () => {
+    const h = await harness();
+    const generate = h.deps.generateText!;
+    const path = "/scenes/0/section/translations/0/text";
+    const issue = {
+      severity: "error",
+      type: "mistranslation",
+      path,
+      sourceSpans: [{ cueId: h.request.cues[0].id, start: 0, end: 1 }],
+      description: "Reviewed problem.",
+    };
+    h.deps.generateText = async (agent, prompt, signal, options) => {
+      const response = await generate(agent, prompt, signal, options);
+      const step = options!.step!;
+      if (step.startsWith("reconciliation")) {
+        if (scenario === "unusable") return { ...response, text: "I cannot review this." };
+        const raw = JSON.parse(response.text);
+        raw.issues = [issue];
+        raw.patches = [{ path, value: "Corrected translation" }];
+        if (scenario === "partly-usable") {
+          // One wrong offset used to reject every other finding and correction.
+          raw.issues.push({
+            ...issue,
+            path: "/scenes/1/section/translations/0/text",
+            sourceSpans: [{ cueId: "missing", start: 0, end: 1 }],
+          });
+          raw.patches.push({ path: "/scenes/0/section/id", value: "forbidden" });
+        }
+        return { ...response, text: JSON.stringify(raw) };
+      }
+      if (step.startsWith("quality-recheck")) return { ...response, text: "{}" };
+      return response;
+    };
+    try {
+      const doc = await h.manager.start(h.request.id, h.request);
+      const saved = (await h.storage.jobs.get(h.request.id))!;
+      assert.equal(saved.summary.status, "completed");
+      assert.equal(saved.summary.completed, saved.summary.total);
+      assert.equal(saved.compactPlan!.reconciliation!.qualityOutcome, "incomplete");
+      for (const scene of doc.sections)
+        assert.equal(sceneQualityConcerns(doc, scene).incomplete, true);
+      const flagged = sceneQualityConcerns(doc, doc.sections[0]).cues[h.request.cues[0].id];
+      if (scenario === "unusable") assert.equal(flagged, undefined);
+      else {
+        // An applied but unconfirmed correction stays flagged.
+        assert.equal(flagged.length, 1);
+        assert.equal(doc.sections[0].translations[0].text, "Corrected translation");
+      }
+      const reviews = doc.execution!.calls.filter(call => call.step.startsWith("reconciliation"));
+      assert.ok(reviews.length <= 3, "recovery stays bounded");
+    } finally {
+      await rm(h.root, { recursive: true, force: true });
+    }
+  });
+test("resuming a lesson that an earlier release blocked publishes it flagged without new calls", async () => {
+  const h = await harness();
+  const generate = h.deps.generateText!;
+  let blocked = false;
+  h.deps.generateText = async (agent, prompt, signal, options) => {
+    const response = await generate(agent, prompt, signal, options);
+    if (options!.step !== "reconciliation") return response;
+    const raw = JSON.parse(response.text);
+    raw.issues = [
+      {
+        severity: "error",
+        type: "unit_boundary",
+        path: "/scenes/0/sourceUnits/0/sourceSpans",
+        sourceSpans: [{ cueId: h.request.cues[0].id, start: 0, end: 1 }],
+        description: "A frozen source boundary is invalid.",
+      },
+    ];
+    return { ...response, text: JSON.stringify(raw) };
+  };
+  // Stop where the previous release did: reviewed, unaccepted, and nothing published.
+  h.setObserver(summary => {
+    if (summary.phase === "checking" && summary.previewRevision! >= 3 && !blocked) {
+      blocked = true;
+      throw new Error("Source-quality errors cannot be safely repaired; checkpoint preserved");
+    }
+  });
+  try {
+    await assert.rejects(h.manager.start(h.request.id, h.request), /cannot be safely repaired/);
+    const saved = (await h.storage.jobs.get(h.request.id))!;
+    assert.equal(saved.summary.status, "failed");
+    assert.equal(saved.compactPlan!.reconciliation!.qualityOutcome, undefined);
+    assert.ok(saved.compactPlan!.reconciliation!.qualityReview);
+    h.deps.generateText = async () => {
+      throw new Error("must not pay again");
+    };
+    const doc = await new JobManager(h.deps, () => {}).resume(h.request.id, h.request.id);
+    assert.ok(sceneQualityConcerns(doc, doc.sections[0]).cues[h.request.cues[0].id]);
+  } finally {
+    await rm(h.root, { recursive: true, force: true });
+  }
+});
+test("a connection failure during review stays resumable instead of publishing unreviewed", async () => {
+  const h = await harness();
+  const generate = h.deps.generateText!;
+  let offline = true;
+  h.deps.generateText = async (agent, prompt, signal, options) => {
+    if (offline && options!.step === "reconciliation") throw new Error("Network unavailable");
+    return generate(agent, prompt, signal, options);
+  };
+  try {
+    await assert.rejects(h.manager.start(h.request.id, h.request), /Network unavailable/);
+    assert.equal(await h.storage.documents.get(h.request.id), null);
+    offline = false;
+    const doc = await h.manager.resume(h.request.id, h.request.id);
+    assert.ok(doc.execution!.qualityReports!.every(report => report.reviewed));
   } finally {
     await rm(h.root, { recursive: true, force: true });
   }

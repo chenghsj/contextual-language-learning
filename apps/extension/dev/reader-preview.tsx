@@ -15,6 +15,7 @@ import {
   withinCueV7Fixture,
   crossCueV7Fixture,
   readingGapV7Fixture,
+  qualityConcernV7Fixture,
   longReadingV7Fixture,
 } from "./reader-v7-fixture";
 import { document as fixture } from "./reader-fixture";
@@ -85,11 +86,13 @@ function Preview() {
         ? withinCueV7Fixture()
         : params.has("cross")
           ? crossCueV7Fixture()
-          : params.has("gaps")
-            ? readingGapV7Fixture()
-            : params.has("long")
-              ? longReadingV7Fixture(params.get("long") === "ko" ? "ko" : "ja")
-              : v7Fixture,
+          : params.has("concerns")
+            ? qualityConcernV7Fixture(params.get("concerns") === "incomplete")
+            : params.has("gaps")
+              ? readingGapV7Fixture()
+              : params.has("long")
+                ? longReadingV7Fixture(params.get("long") === "ko" ? "ko" : "ja")
+                : v7Fixture,
   );
   const [rate, setRate] = useState(1);
   const [notice, setNotice] = useState("");

@@ -6,6 +6,7 @@ import {
   CompactSceneResultSchema,
   QualityReviewSchema,
   compactDocument,
+  unresolvedQualityIssues,
   validateSpans,
   type CompactPlan,
   type CompactSceneResult,
@@ -115,6 +116,47 @@ export function applyCompactQualityReview(
   return results;
 }
 
+/**
+ * Keep what is usable when a review still breaks its contract after bounded recovery.
+ * Findings with valid references survive, and only patches that pass every normal check apply.
+ */
+export function salvageCompactReview(
+  value: unknown,
+  request: GenerationRequest,
+  plan: CompactPlan,
+): { review: CompactQualityReview; results: CompactSceneResult[]; complete: boolean } | undefined {
+  const raw = z
+    .object({ issues: z.array(z.unknown()), patches: z.array(z.unknown()).catch([]) })
+    .safeParse(value);
+  if (!raw.success) return undefined;
+  const issues = raw.data.issues
+    .flatMap(item => {
+      const issue = CompactQualityReviewSchema.shape.issues.element.safeParse(item);
+      if (!issue.success) return [];
+      try {
+        validateCompactQualityIssues([issue.data], request, plan);
+        return [issue.data];
+      } catch {
+        return [];
+      }
+    })
+    .slice(0, 100);
+  const review: CompactQualityReview = { issues, patches: [] };
+  let results = plan.scenes!.map(s => s.result!);
+  for (const item of raw.data.patches.slice(0, 100)) {
+    const patch = CompactQualityReviewSchema.shape.patches.element.safeParse(item);
+    if (!patch.success) continue;
+    try {
+      const patches = [...review.patches, patch.data];
+      results = applyCompactQualityReview({ issues, patches }, request, plan);
+      review.patches = patches;
+    } catch {
+      // The unpatched error stays visible instead of failing the whole lesson.
+    }
+  }
+  return { review, results, complete: issues.length === raw.data.issues.length };
+}
+
 export function compactQualityPrompt(
   request: GenerationRequest,
   plan: CompactPlan,
@@ -180,7 +222,7 @@ Quoted data:\n${JSON.stringify({
 export function compactQualityReports(plan: CompactPlan): QualityBatchReport[] | undefined {
   const state = plan.reconciliation;
   if (!state?.qualityReview) return undefined;
-  const finalIssues = state.qualityRecheck?.issues ?? state.qualityReview.issues;
+  const finalIssues = unresolvedQualityIssues(plan);
   return plan.scenes!.map((scene, i) => {
     const prefix = `/scenes/${i}/`;
     return {
@@ -189,7 +231,7 @@ export function compactQualityReports(plan: CompactPlan): QualityBatchReport[] |
       draftHash: createHash("sha256")
         .update(JSON.stringify(state.qualityOriginalResults?.[i] ?? scene.result))
         .digest("hex"),
-      reviewed: true,
+      reviewed: state.qualityOutcome !== "incomplete",
       repaired: state.qualityReview!.patches.some(p => p.path.startsWith(prefix)),
       reviewIssues: state.qualityReview!.issues.filter(x => x.path.startsWith(prefix)),
       issues: finalIssues.filter(x => x.path.startsWith(prefix)),

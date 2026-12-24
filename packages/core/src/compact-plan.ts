@@ -103,6 +103,8 @@ export const CompactPlanSchema = z
         .strict()
         .optional(),
       qualityAccepted: z.boolean().optional(),
+      /** Terminal states that publish with visible warnings instead of an accepted review. */
+      qualityOutcome: z.enum(["flagged", "incomplete"]).optional(),
     })
       .strict()
       .optional(),
@@ -112,9 +114,13 @@ export type CompactPlan = z.infer<typeof CompactPlanSchema>;
 export type CompactSceneResult = z.infer<typeof CompactSceneResultSchema>;
 export function compactProgress(plan: CompactPlan, sceneLimit: number) {
   const ready = plan.scenes?.filter(s => s.result) ?? [];
-  const needsRecheck = plan.reconciliation?.qualityReview?.issues.some(i => i.severity === "error")
-    ? 1
-    : 0;
+  const review = plan.reconciliation;
+  // A flagged result can end without a recheck: that step then no longer belongs to the total.
+  const needsRecheck =
+    review?.qualityReview?.issues.some(i => i.severity === "error") &&
+    !(review.qualityOutcome && review.qualityRecheck?.issues === undefined)
+      ? 1
+      : 0;
   return {
     completed:
       plan.windows.filter(w => w.candidates !== undefined).length +
@@ -165,6 +171,21 @@ export function compactDocument(
     points: results.flatMap(r => r.points),
     reusableItems: results.flatMap(r => r.reusableItems),
   });
+}
+/** Errors left after repair: never patched, or still reported by the recheck. */
+export function unresolvedQualityIssues(plan: CompactPlan) {
+  const state = plan.reconciliation;
+  const review = state?.qualityReview;
+  if (!review) return [];
+  const recheck = state.qualityRecheck?.issues;
+  if (!recheck) return review.issues;
+  const patched = new Set(review.patches.map(p => p.path));
+  return [
+    ...recheck,
+    ...review.issues.filter(
+      i => i.severity === "error" && !patched.has(i.path) && !recheck.some(r => r.path === i.path),
+    ),
+  ];
 }
 export function compactCheckpointIssues(
   plan: CompactPlan,
@@ -279,6 +300,15 @@ export function compactCheckpointIssues(
           )
             throw new Error("Quality repair cannot change frozen source units");
       }
+    }
+    if (review?.qualityOutcome) {
+      if (!review.qualityReview || review.qualityAccepted)
+        throw new Error("A flagged review requires unaccepted review evidence");
+      if (
+        review.qualityOutcome === "flagged" &&
+        !unresolvedQualityIssues(plan).some(i => i.severity === "error")
+      )
+        throw new Error("A flagged review requires an unresolved error");
     }
     if (review?.qualityAccepted) {
       if (!review.qualityReview) throw new Error("Accepted quality requires review evidence");

@@ -31,6 +31,7 @@ export * from "./speech";
 export * from "./speech-downloads";
 
 export * from "./quality";
+export * from "./quality-concerns";
 export * from "./source-units";
 
 export * from "./favorites";

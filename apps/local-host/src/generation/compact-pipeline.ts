@@ -1,6 +1,7 @@
 import {
   compactDocument,
   compactProgress,
+  unresolvedQualityIssues,
   type CompactPlan,
   type JobSnapshotV5,
   type JobSummary,
@@ -24,10 +25,17 @@ import {
   compactQualityPrompt,
   compactQualityReports,
   compactQualityHash,
+  salvageCompactReview,
   readCompactRecheck,
 } from "./compact-quality";
 
 type Work = NonNullable<CompactPlan["selection"]>;
+/** The model answered, but no answer satisfied the stage contract within its bounded retries. */
+class ValidationRecoveryError extends Error {}
+/** A review is an additional check: only these failures may leave it unfinished. */
+class PromptCapacityError extends Error {}
+const reviewUnavailable = (error: unknown) =>
+  error instanceof ValidationRecoveryError || error instanceof PromptCapacityError;
 /** A serialized checkpoint writer with bounded, independent scene work. */
 export async function runCompactScenePipeline(
   jobId: string,
@@ -103,7 +111,9 @@ export async function runCompactScenePipeline(
     assertRunning();
     const budget = learningPointsBudget(execution, output);
     if (!prompts.pointsPromptFits(prompt, budget))
-      throw new Error("Compact prompt exceeds frozen model capacity; checkpoint preserved");
+      throw new PromptCapacityError(
+        "Compact prompt exceeds frozen model capacity; checkpoint preserved",
+      );
     const callAgent = { ...agent, thinkingLevel: thinkingForStep(step) };
     const response = await (deps.generateText ?? generatePiText)(callAgent, prompt, signal, {
       format: "json",
@@ -234,7 +244,9 @@ export async function runCompactScenePipeline(
           });
           continue;
         }
-        throw new Error(`${step} failed after bounded validation recovery: ${issue}`);
+        throw new ValidationRecoveryError(
+          `${step} failed after bounded validation recovery: ${issue}`,
+        );
       }
     }
   };
@@ -376,56 +388,85 @@ export async function runCompactScenePipeline(
     const results = job.compactPlan!.scenes!.map(s => s.result!);
     const points = results.flatMap(r => r.points),
       items = results.flatMap(r => r.reusableItems);
-    const raw = await validateWork(
-      () => job.compactPlan!.reconciliation ?? {},
-      patch => editPlan(p => ({ ...p, reconciliation: { ...p.reconciliation, ...patch } }), true),
-      b =>
-        execution.compactQualityVersion
-          ? compactQualityPrompt(
-              job.request,
-              job.compactPlan!,
-              b,
-              false,
-              execution.compactQualityVersion,
-            )
-          : `Output budget in tokens: ${b}. Identify ONLY certain duplicate teaching across different selected scenes. Return exactly {"pointGroups":[[point IDs]],"itemGroups":[[item IDs]]}. Groups need at least two IDs, no ID appears twice. Same wording with different sense, function or register must NOT be grouped. Points must share category; items must share kind and transferable use. Preserve ambiguity: omit an uncertain group. Never rewrite lessons, source, IDs, examples or infer unseen context. Empty arrays are valid. Quoted data:\n${JSON.stringify({ scenes: results.map(r => ({ id: r.section.id, context: r.section.context, source: job.request.cues.filter(c => r.section.cueIds.includes(c.id)).map(c => ({ id: c.id, text: c.originalText })), points: r.points, items: r.reusableItems.map(({ id, pointIds, kind, sourceForms, pattern }) => ({ id, pointIds, kind, sourceForms, pattern })) })) })}`,
-      "reconciliation",
-      value => {
-        const reviewed = execution.compactQualityVersion
-          ? compactReviewedGroupsSchema.parse(value)
-          : undefined;
-        const groups = reviewed ?? compactGroupsSchema.parse(value);
-        for (const [list, pool, field] of [
-          [groups.pointGroups, points, "category"],
-          [groups.itemGroups, items, "kind"],
-        ] as const) {
-          const seen = new Set<string>();
-          for (const group of list) {
-            let kind: unknown;
-            for (const id of group) {
-              const entry = pool.find(p => p.id === id);
-              if (!entry || seen.has(id)) throw new Error("Invalid duplicate group reference");
-              seen.add(id);
-              const next = (entry as unknown as Record<string, unknown>)[field];
-              if (kind !== undefined && kind !== next)
-                throw new Error("Incompatible duplicate group");
-              kind = next;
+    const reconcile = () =>
+      validateWork(
+        () => job.compactPlan!.reconciliation ?? {},
+        patch => editPlan(p => ({ ...p, reconciliation: { ...p.reconciliation, ...patch } }), true),
+        b =>
+          execution.compactQualityVersion
+            ? compactQualityPrompt(
+                job.request,
+                job.compactPlan!,
+                b,
+                false,
+                execution.compactQualityVersion,
+              )
+            : `Output budget in tokens: ${b}. Identify ONLY certain duplicate teaching across different selected scenes. Return exactly {"pointGroups":[[point IDs]],"itemGroups":[[item IDs]]}. Groups need at least two IDs, no ID appears twice. Same wording with different sense, function or register must NOT be grouped. Points must share category; items must share kind and transferable use. Preserve ambiguity: omit an uncertain group. Never rewrite lessons, source, IDs, examples or infer unseen context. Empty arrays are valid. Quoted data:\n${JSON.stringify({ scenes: results.map(r => ({ id: r.section.id, context: r.section.context, source: job.request.cues.filter(c => r.section.cueIds.includes(c.id)).map(c => ({ id: c.id, text: c.originalText })), points: r.points, items: r.reusableItems.map(({ id, pointIds, kind, sourceForms, pattern }) => ({ id, pointIds, kind, sourceForms, pattern })) })) })}`,
+        "reconciliation",
+        value => {
+          const reviewed = execution.compactQualityVersion
+            ? compactReviewedGroupsSchema.parse(value)
+            : undefined;
+          const groups = reviewed ?? compactGroupsSchema.parse(value);
+          for (const [list, pool, field] of [
+            [groups.pointGroups, points, "category"],
+            [groups.itemGroups, items, "kind"],
+          ] as const) {
+            const seen = new Set<string>();
+            for (const group of list) {
+              let kind: unknown;
+              for (const id of group) {
+                const entry = pool.find(p => p.id === id);
+                if (!entry || seen.has(id)) throw new Error("Invalid duplicate group reference");
+                seen.add(id);
+                const next = (entry as unknown as Record<string, unknown>)[field];
+                if (kind !== undefined && kind !== next)
+                  throw new Error("Incompatible duplicate group");
+                kind = next;
+              }
             }
           }
-        }
-        const qualityReview = reviewed
-          ? { issues: reviewed.issues, patches: reviewed.patches }
-          : undefined;
-        return {
-          pointGroups: groups.pointGroups,
-          itemGroups: groups.itemGroups,
-          qualityReview,
-          patchedResults: qualityReview
-            ? applyCompactQualityReview(qualityReview, job.request, job.compactPlan!)
-            : undefined,
-        };
-      },
-    );
+          const qualityReview = reviewed
+            ? { issues: reviewed.issues, patches: reviewed.patches }
+            : undefined;
+          return {
+            pointGroups: groups.pointGroups,
+            itemGroups: groups.itemGroups,
+            qualityReview,
+            patchedResults: qualityReview
+              ? applyCompactQualityReview(qualityReview, job.request, job.compactPlan!)
+              : undefined,
+          };
+        },
+      );
+    let incomplete = false;
+    const raw = await reconcile().catch(error => {
+      signal.throwIfAborted();
+      if (!execution.compactQualityVersion || !reviewUnavailable(error)) throw error;
+      // The lesson itself passed every source check. Publish it with visible warnings.
+      const state = job.compactPlan!.reconciliation;
+      const usable = [state?.pendingText, ...(state?.previousOutputs ?? []).map(o => o.text)]
+        .flatMap(text => {
+          try {
+            const value = text === undefined ? undefined : parseCompactJson(text).value;
+            return salvageCompactReview(value, job.request, job.compactPlan!) ?? [];
+          } catch {
+            return [];
+          }
+        })
+        .sort(
+          (x, y) =>
+            Number(y.complete) - Number(x.complete) ||
+            y.review.issues.length - x.review.issues.length,
+        )[0];
+      incomplete = !usable?.complete;
+      return {
+        pointGroups: [],
+        itemGroups: [],
+        qualityReview: usable?.review ?? { issues: [], patches: [] },
+        patchedResults: usable?.results,
+      };
+    });
     await editPlan(p => {
       const next: CompactPlan = {
         ...p,
@@ -440,7 +481,11 @@ export async function runCompactScenePipeline(
             ? {
                 qualityReview: raw.qualityReview,
                 ...(raw.qualityReview.patches.length ? { qualityOriginalResults: results } : {}),
-                qualityAccepted: !raw.qualityReview.issues.some(i => i.severity === "error"),
+                ...(incomplete
+                  ? { qualityAccepted: false, qualityOutcome: "incomplete" as const }
+                  : {
+                      qualityAccepted: !raw.qualityReview.issues.some(i => i.severity === "error"),
+                    }),
               }
             : {}),
         },
@@ -458,56 +503,71 @@ export async function runCompactScenePipeline(
       throw new Error(
         "Source-quality evidence differs from the current draft; checkpoint preserved",
       );
-    const unresolved = state.qualityReview.issues.filter(
-      i => i.severity === "error" && !state.qualityReview!.patches.some(p => p.path === i.path),
-    );
-    if (unresolved.length)
-      throw new Error("Source-quality errors cannot be safely repaired; checkpoint preserved");
-    if (!state.qualityAccepted) {
-      if (state.qualityRecheck?.issues === undefined) {
-        const checked = await validateWork(
-          () => job.compactPlan!.reconciliation!.qualityRecheck ?? {},
-          patch =>
-            editPlan(
-              p => ({
-                ...p,
-                reconciliation: {
-                  ...p.reconciliation!,
-                  qualityRecheck: { ...p.reconciliation!.qualityRecheck, ...patch },
-                },
-              }),
-              true,
-            ),
-          b =>
-            compactQualityPrompt(
-              job.request,
-              job.compactPlan!,
-              b,
-              true,
-              execution.compactQualityVersion,
-            ),
-          "quality-recheck",
-          value => readCompactRecheck(value, job.request, job.compactPlan!),
-        );
-        await editPlan(p => ({
-          ...p,
-          revision: p.revision + 1,
-          reconciliation: {
-            ...p.reconciliation!,
-            qualityRecheck: {
-              ...p.reconciliation!.qualityRecheck,
-              pendingText: undefined,
-              issue: undefined,
-              issues: checked.issues,
+    const settle = (qualityOutcome: "flagged" | "incomplete") =>
+      editPlan(p => ({
+        ...p,
+        revision: p.revision + 1,
+        reconciliation: { ...p.reconciliation!, qualityAccepted: false, qualityOutcome },
+      }));
+    if (!state.qualityAccepted && !state.qualityOutcome) {
+      // Recheck applied corrections. Without any, the review already lists every open error.
+      if (state.qualityReview.patches.length && state.qualityRecheck?.issues === undefined) {
+        const recheck = () =>
+          validateWork(
+            () => job.compactPlan!.reconciliation!.qualityRecheck ?? {},
+            patch =>
+              editPlan(
+                p => ({
+                  ...p,
+                  reconciliation: {
+                    ...p.reconciliation!,
+                    qualityRecheck: { ...p.reconciliation!.qualityRecheck, ...patch },
+                  },
+                }),
+                true,
+              ),
+            b =>
+              compactQualityPrompt(
+                job.request,
+                job.compactPlan!,
+                b,
+                true,
+                execution.compactQualityVersion,
+              ),
+            "quality-recheck",
+            value => readCompactRecheck(value, job.request, job.compactPlan!),
+          );
+        const checked = await recheck().catch(error => {
+          signal.throwIfAborted();
+          if (!reviewUnavailable(error)) throw error;
+          return undefined;
+        });
+        if (checked)
+          await editPlan(p => ({
+            ...p,
+            revision: p.revision + 1,
+            reconciliation: {
+              ...p.reconciliation!,
+              qualityRecheck: {
+                ...p.reconciliation!.qualityRecheck,
+                pendingText: undefined,
+                issue: undefined,
+                issues: checked.issues,
+              },
             },
-            qualityAccepted: !checked.issues.some(i => i.severity === "error"),
-          },
-        }));
+          }));
+        // Unconfirmed corrections keep the original findings visible.
+        else await settle("incomplete");
       }
-      if (!job.compactPlan!.reconciliation!.qualityAccepted)
-        throw new Error(
-          "Source-quality recheck still has errors; no further automatic semantic repair",
-        );
+      if (!job.compactPlan!.reconciliation!.qualityOutcome) {
+        if (unresolvedQualityIssues(job.compactPlan!).some(i => i.severity === "error"))
+          await settle("flagged");
+        else
+          await editPlan(p => ({
+            ...p,
+            reconciliation: { ...p.reconciliation!, qualityAccepted: true },
+          }));
+      }
     }
   }
   await phase("saving");

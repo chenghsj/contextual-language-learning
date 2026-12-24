@@ -934,3 +934,77 @@ test("source, fragment and paced example read-aloud send exact original text thr
     container.remove();
   }
 });
+
+test("unresolved source-review findings appear beside their sentence in every UI language", async () => {
+  const doc = structuredClone(v7Fixture);
+  const scene = doc.sections[0];
+  const issue = (path: string, description: string) => ({
+    severity: "error" as const,
+    type: "mistranslation" as const,
+    path,
+    sourceSpans: [{ cueId: scene.cueIds[0], start: 0, end: 1 }],
+    description,
+  });
+  const report = {
+    batchId: "review",
+    sceneId: scene.id,
+    draftHash: "a".repeat(64),
+    reviewed: true,
+    repaired: false,
+    issues: [
+      issue("/scenes/0/section/translations/1/text", "Wrong actor <b>here</b>"),
+      issue("/scenes/0/section/title", "Title invents an event"),
+    ],
+  };
+  const render = async (document: typeof doc, locale: "zh-TW" | "zh-CN" | "en" | "ja" | "ko") => {
+    const container = dom.window.document.createElement("div");
+    dom.window.document.body.append(container);
+    const root = createRoot(container);
+    await act(async () =>
+      root.render(
+        React.createElement(SentenceDialogue, {
+          document,
+          scene,
+          locale,
+          playingCueId: null,
+          disabled: false,
+          playbackDisabled: false,
+          translationVisible: false,
+          onPlayCue: () => {},
+          onPlayOccurrence: () => {},
+          annotatedText: (text: string) => text,
+        }),
+      ),
+    );
+    const notices = [...container.querySelectorAll('[data-ui="quality-concern"]')];
+    const result = {
+      texts: notices.map(notice => notice.textContent ?? ""),
+      inSentence: notices.map(notice => !!notice.closest('[data-ui="sentence-text"]')),
+      markup: notices.some(notice => notice.querySelector("b")),
+    };
+    await act(async () => root.unmount());
+    container.remove();
+    return result;
+  };
+  assert.deepEqual((await render(doc, "zh-TW")).texts, [], "clean lessons show nothing");
+  doc.execution = {
+    ...doc.execution!,
+    compactQualityVersion: "compact-source-review-2",
+    qualityReports: [report],
+  };
+  const labels = new Set<string>();
+  for (const locale of ["zh-TW", "zh-CN", "en", "ja", "ko"] as const) {
+    const shown = await render(doc, locale);
+    assert.deepEqual(shown.inSentence, [false, true]);
+    assert.match(shown.texts[0], /Title invents an event/);
+    assert.match(shown.texts[1], /Wrong actor <b>here<\/b>/);
+    assert.equal(shown.markup, false, "model text is never rendered as markup");
+    labels.add(shown.texts[1]);
+  }
+  assert.equal(labels.size, 5);
+  doc.execution.qualityReports = [{ ...report, reviewed: false, issues: [] }];
+  assert.match((await render(doc, "zh-TW")).texts.join(), /沒有完成這個場景的語意檢查/);
+  // Retired batch reviews used the same field without claiming a whole-scene review.
+  doc.execution.compactQualityVersion = undefined;
+  assert.deepEqual((await render(doc, "zh-TW")).texts, []);
+});

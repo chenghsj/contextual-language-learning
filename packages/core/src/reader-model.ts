@@ -4,7 +4,11 @@ type LearningUtterance = LearningSceneV7["utterances"][number];
 export type ReaderDocument = Pick<LearningDocument, "cues" | "points" | "reusableItems"> & {
   execution?: Pick<
     NonNullable<LearningDocument["execution"]>,
-    "pointEquivalenceGroups" | "itemEquivalenceGroups" | "pronunciationDiagnostics"
+    | "pointEquivalenceGroups"
+    | "itemEquivalenceGroups"
+    | "pronunciationDiagnostics"
+    | "compactQualityVersion"
+    | "qualityReports"
   >;
 };
 const equivalentId = (id: string, groups: string[][] = []) =>

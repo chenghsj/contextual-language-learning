@@ -220,7 +220,8 @@ export const JobSnapshotV5Schema = z
         (progress.completed !== progress.total ||
           job.summary.documentId !== job.summary.id ||
           (job.execution?.compactQualityVersion &&
-            !job.compactPlan.reconciliation?.qualityAccepted))
+            !job.compactPlan.reconciliation?.qualityAccepted &&
+            !job.compactPlan.reconciliation?.qualityOutcome))
       )
         issue("Incomplete compact job cannot be completed");
       try {

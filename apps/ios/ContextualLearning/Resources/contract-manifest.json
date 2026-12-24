@@ -1,7 +1,7 @@
 {
   "contractVersion": 1,
-  "sourceHash": "001a16883a3fdefbe7e7a829e9e684fe6dd49cbe41a909bddd6f7143816162c0",
-  "bundleHash": "320f31563430781408cddcc4a58611f953812e7ef250cdcd14054a5fb49c1ea0",
+  "sourceHash": "5522e0b951b798068dc4e0ad1db7ba3cc0a623a65b866832fe3c348c13c0a45c",
+  "bundleHash": "9dee0f725c587348b1637ba95f102d09e00eede38fbe190e8ad3b7eb238331f9",
   "inputs": [
     "apps/extension/src/lib/time-display.ts",
     "apps/extension/src/video/loop-window.ts",
@@ -169,6 +169,7 @@
     "packages/core/src/preferences.ts",
     "packages/core/src/pronunciation-reading.ts",
     "packages/core/src/protocol-schema.ts",
+    "packages/core/src/quality-concerns.ts",
     "packages/core/src/quality.ts",
     "packages/core/src/reader-model.ts",
     "packages/core/src/schema.ts",

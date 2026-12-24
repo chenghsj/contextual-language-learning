@@ -288,6 +288,36 @@ export function crossCueV7Fixture() {
 }
 
 /** Explicit synthetic omissions for browser acceptance, not generated learning quality evidence. */
+/** Unresolved source-review findings; `incomplete` shows a review that never finished. */
+export function qualityConcernV7Fixture(incomplete = false) {
+  const doc = readingGapV7Fixture();
+  const scene = doc.sections[0];
+  const issue = (path: string, description: string) => ({
+    severity: "error" as const,
+    type: "mistranslation" as const,
+    path,
+    sourceSpans: [{ cueId: scene.cueIds[0], start: 0, end: 1 }],
+    description,
+  });
+  doc.execution!.compactQualityVersion = "compact-source-review-2";
+  doc.execution!.qualityReports = [
+    {
+      batchId: "review",
+      sceneId: scene.id,
+      draftHash: "0".repeat(64),
+      reviewed: !incomplete,
+      repaired: false,
+      issues: [
+        issue("/scenes/0/section/title", "標題提到原文沒有出現的事件。"),
+        issue(
+          "/scenes/0/section/translations/1/text",
+          "譯文把動作的對象說反了，原文是說話的人自己去做。",
+        ),
+      ],
+    },
+  ];
+  return doc;
+}
 export function readingGapV7Fixture() {
   const doc = structuredClone(v7Fixture);
   const scene = doc.sections[0];
