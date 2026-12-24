@@ -1,7 +1,7 @@
 {
   "contractVersion": 1,
-  "sourceHash": "27662090cc82cc99efd0343dc8a35c69a489df59b7ee179db0f2aa786341dc96",
-  "bundleHash": "ac1f2bef4961fc7ed5902c5769f6aaf9e0407408aad8a92d814251ef0b12cb66",
+  "sourceHash": "89e0ed72a67918a18f37365821fdfbdf6251c054555270e27ea9eaac73dbc82f",
+  "bundleHash": "1e5ccae2a3ae0854045e576984438d696b92174e32b1b058ae7d4f72337715cb",
   "inputs": [
     "apps/extension/src/i18n/quality-concerns.ts",
     "apps/extension/src/lib/time-display.ts",
