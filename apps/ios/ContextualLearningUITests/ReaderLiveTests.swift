@@ -28,8 +28,10 @@ final class ReaderLiveTests: XCTestCase {
         let before = reader.frame
         let lowerReview = app.buttons["review-cue-2"]
         XCTAssertTrue(lowerReview.isHittable)
-        // iPadOS chooses where the keyboard floats; the leading control stays clear of it.
-        let visibleText = app.buttons["speak-row-cue-2"].frame
+        // iPadOS chooses where the keyboard floats; the start of the sentence stays clear of it.
+        let sentence = app.staticTexts["source-cue-2"].frame
+        let visibleText = CGRect(
+            x: sentence.minX, y: sentence.minY, width: 80, height: sentence.height)
         let beforeInk = try darkPixels(XCUIScreen.main.screenshot(), in: visibleText, app: app)
         XCTAssertGreaterThan(beforeInk, 50)
         let search = app.searchFields.firstMatch
@@ -108,7 +110,14 @@ final class ReaderLiveTests: XCTestCase {
     private func darkPixels(_ screenshot: XCUIScreenshot, in rect: CGRect, app: XCUIApplication)
         throws -> Int
     {
-        let image = try XCTUnwrap(screenshot.image.cgImage)
+        // A landscape screenshot stores unrotated pixels, so redraw it upright before cropping.
+        let source = screenshot.image
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = source.scale
+        let upright = UIGraphicsImageRenderer(size: source.size, format: format).image { _ in
+            source.draw(at: .zero)
+        }
+        let image = try XCTUnwrap(upright.cgImage)
         let scale = CGFloat(image.width) / app.frame.width
         let crop = try XCTUnwrap(
             image.cropping(to: rect.applying(CGAffineTransform(scaleX: scale, y: scale))))
