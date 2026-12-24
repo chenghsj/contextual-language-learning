@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import {
   SystemSpeechService as PlatformSpeechService,
   type SpeechProcess,
@@ -72,7 +73,7 @@ test("installed Apple Swift executes the packaged source; unusable tools fall ba
     await service.listVoices();
     assert.deepEqual(calls[0].args, [
       "-module-cache-path",
-      "/bundle/speech-module-cache",
+      join("/bundle", "speech-module-cache"),
       "/bundle/macos-speech.swift",
     ]);
     assert.equal(await service.speak("one", input), "completed");

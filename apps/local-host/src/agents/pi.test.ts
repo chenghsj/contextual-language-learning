@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {
   fauxProvider,
@@ -475,7 +475,7 @@ test("runtime cache coalesces initialization, isolates roots and evicts rejected
   const get = runtimeCache(async root => {
     creates++;
     await new Promise(resolve => setTimeout(resolve, 5));
-    if (fail && root.endsWith("/failed")) throw new Error("init failed");
+    if (fail && root === resolve("/tmp/failed")) throw new Error("init failed");
     return { root };
   });
   const [a, b] = await Promise.all([get("/tmp/shared"), get("/tmp/shared/../shared")]);
@@ -484,6 +484,6 @@ test("runtime cache coalesces initialization, isolates roots and evicts rejected
   assert.notEqual(a, await get("/tmp/other"));
   await assert.rejects(get("/tmp/failed"), /init failed/);
   fail = false;
-  assert.equal((await get("/tmp/failed")).root, "/tmp/failed");
+  assert.equal((await get("/tmp/failed")).root, resolve("/tmp/failed"));
   assert.equal(creates, 4);
 });
