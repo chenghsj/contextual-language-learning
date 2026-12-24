@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import {
   favoriteReaderDocument,
+  plainExcerpt,
   type FavoriteSnapshot,
   type FavoriteSummary,
 } from "@contextual/core";
@@ -41,6 +42,15 @@ import { LanguageFilter } from "./language-filter";
 import { MaterialCard } from "./material-card";
 import { languageNames } from "./ui-labels";
 import { Button } from "./components/ui/button";
+import { destructiveOutlineClassName } from "../../extension/src/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@contextual/ui/dialog";
 import { Card } from "./components/ui/card";
 import { Badge } from "./components/ui/badge";
 import { Input } from "./components/ui/input";
@@ -103,6 +113,7 @@ function App({ demo }: { demo?: DemoSession }) {
   const sequence = useRef(0),
     refreshing = useRef(false);
   const authorizing = useRef(0);
+  const [confirmingLogout, setConfirmingLogout] = useState(false);
   const channel = useRef<BroadcastChannel | null>(null);
   function stop() {
     sequence.current++;
@@ -249,6 +260,7 @@ function App({ demo }: { demo?: DemoSession }) {
   }
   async function logout(broadcast = true) {
     authorizing.current++;
+    setConfirmingLogout(false);
     navigate({ kind: "library" }, true);
     clearGoogleSession();
     const owner = account?.id;
@@ -623,7 +635,8 @@ function App({ demo }: { demo?: DemoSession }) {
                     size="icon"
                     aria-label={connected ? "登出並清除本機副本" : "清除此帳號的本機資料"}
                     title={connected ? "登出並清除本機副本" : "清除此帳號的本機資料"}
-                    onClick={() => void logout()}
+                    aria-haspopup="dialog"
+                    onClick={() => setConfirmingLogout(true)}
                   >
                     {connected ? <LogOut size={17} /> : <Trash2 size={17} />}
                   </Button>
@@ -724,7 +737,9 @@ function App({ demo }: { demo?: DemoSession }) {
                           <MaterialCard
                             title={item.title}
                             sourceTitle={item.sourceTitle}
-                            description={item.excerpt}
+                            description={
+                              item.kind === "custom" ? plainExcerpt(item.excerpt) : item.excerpt
+                            }
                             kindLabel={item.kind === "custom" ? "自訂教材" : "情境"}
                             language={languageNames[item.language] ?? item.language}
                             Icon={Bookmark}
@@ -777,6 +792,33 @@ function App({ demo }: { demo?: DemoSession }) {
           </div>
         )}
       </main>
+      <Dialog open={confirmingLogout && !!account} onOpenChange={setConfirmingLogout}>
+        <DialogContent role="alertdialog" showCloseButton={false} className="sm:max-w-sm">
+          <DialogHeader className="text-left">
+            <DialogTitle className="text-ui-heading">
+              {connected ? "登出並清除本機副本？" : "清除此帳號的本機資料？"}
+            </DialogTitle>
+            <DialogDescription className="text-ui-body">
+              此裝置的離線教材與尚未同步的收藏變更會一併清除，Google Drive 裡的教材與收藏不受影響。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-wrap justify-end gap-2">
+            <DialogClose asChild>
+              <Button variant="outline" size="sm">
+                取消
+              </Button>
+            </DialogClose>
+            <Button
+              variant="outline"
+              size="sm"
+              className={destructiveOutlineClassName}
+              onClick={() => void logout()}
+            >
+              {connected ? "登出並清除" : "清除"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       <footer>
         Contextual Language Learning<span>你的教材與收藏，隨手可讀。</span>
       </footer>

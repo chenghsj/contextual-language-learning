@@ -527,6 +527,10 @@ try {
   await secondTab.getByText("已連結 · Google Drive", { exact: true }).waitFor();
   assert.ok(await secondTab.evaluate(() => sessionStorage.getItem("cll-google-session")));
   await page.getByRole("button", { name: "登出並清除本機副本" }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "登出並清除", exact: true })
+    .click();
   await secondTab.getByText("連結你的 Google Drive", { exact: true }).waitFor();
   assert.equal(
     await secondTab.evaluate(() => sessionStorage.getItem("cll-google-session")),

@@ -151,6 +151,11 @@ export class YouTubeController {
       void this.ready.catch(() => {});
     };
   }
+  /** Playing, buffering, or between the repeats of a loop. */
+  get active(): boolean {
+    if (!this.playable || !this.player) return false;
+    return !!this.timer || [1, 3].includes(this.player.getPlayerState());
+  }
   private async get(): Promise<Player> {
     if (navigator.onLine === false) throw new Error("影片播放需要網路連線。");
     let timer: ReturnType<typeof setTimeout> | undefined;

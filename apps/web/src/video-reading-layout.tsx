@@ -10,6 +10,9 @@ import {
   type PanelImperativeHandle,
 } from "./components/ui/resizable";
 
+/** Below this height, an idle video gives its space to the material once the reader scrolls. */
+const COMFORTABLE_READING_HEIGHT = 240;
+const COLLAPSE_AFTER_SCROLL = 24;
 const WIDTH_KEY = "cll-reader-pane-width";
 function savedWidth() {
   try {
@@ -83,8 +86,31 @@ export function VideoReadingLayout({
   useEffect(() => {
     if (frame.current && controller && online) return controller.attach(frame.current);
   }, [controller, online]);
+  const touched = useRef(false);
+  const keepVideo = useRef(false);
+  function collapseWhileReading(event: React.UIEvent<HTMLElement>) {
+    const scroller = event.target as HTMLElement;
+    // Restored positions and sentence following also scroll; only the reader's own gesture counts.
+    if (
+      !touched.current ||
+      keepVideo.current ||
+      !video ||
+      !controller ||
+      !stacked ||
+      collapsed ||
+      scroller.clientHeight >= COMFORTABLE_READING_HEIGHT ||
+      scroller.scrollTop < COLLAPSE_AFTER_SCROLL ||
+      controller.active
+    )
+      return;
+    setVideoCollapsed(true);
+  }
   function toggleVideo() {
-    const next = !collapsed;
+    // A video the reader reopened stays until they collapse it.
+    keepVideo.current = collapsed;
+    setVideoCollapsed(!collapsed);
+  }
+  function setVideoCollapsed(next: boolean) {
     history.replaceState({ ...history.state, cllVideoCollapsed: next }, "");
     setCollapsed(next);
   }
@@ -97,7 +123,13 @@ export function VideoReadingLayout({
     }
   }
   const material = (
-    <div className="video-reading-content" data-reading-scroll="material">
+    <div
+      className="video-reading-content"
+      data-reading-scroll="material"
+      onTouchMoveCapture={() => (touched.current = true)}
+      onWheelCapture={() => (touched.current = true)}
+      onScrollCapture={collapseWhileReading}
+    >
       {children}
     </div>
   );

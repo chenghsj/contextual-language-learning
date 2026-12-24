@@ -26,6 +26,7 @@ import {
   favoriteIdentityBytes,
   captureFavoriteCatalog,
 } from "../../../packages/core/src/favorite-catalog";
+import { plainExcerpt } from "../../../packages/core/src/plain-excerpt";
 import type { FavoriteFileReference } from "../../../packages/core/src/favorite-catalog";
 
 declare const CLLNativeSHA256: (text: string) => string;
@@ -273,7 +274,10 @@ export function projectFavorites(collectionID: string, sourcesJSON: string, cata
       title: record.summary.title,
       sourceTitle: record.summary.sourceTitle,
       language: record.summary.language,
-      excerpt: record.summary.excerpt,
+      excerpt:
+        record.summary.kind === "custom"
+          ? plainExcerpt(record.summary.excerpt)
+          : record.summary.excerpt,
       catalog: JSON.stringify(record),
       source: {
         ...record.source,
