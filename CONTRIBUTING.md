@@ -50,6 +50,16 @@ cleanup and isolated bundling. Do not introduce CLI fallback, shell execution,
 global resource discovery or credential fields in saved jobs. Real-account
 acceptance is required before advertising a provider as verified.
 
+### Updating the Pi SDK
+
+Dependabot checks the `@earendil-works/pi-*` packages weekly and opens one pull
+request that updates them together. Before merging, read the SDK changelog for
+breaking changes and check that CI passes. Installed Hosts get the new models
+only after a rebuild and reinstall, or with the next release.
+
+Update `pi-antigravity` by hand: port `patches/pi-antigravity@<version>.patch`
+and change its version in the root `package.json` in the same commit.
+
 ### Privacy and responsible disclosure
 
 Follow [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md). Report vulnerabilities through a private route rather than posting exploitation details in a public issue. All contributions are submitted under the repository's MIT license unless agreed otherwise in advance. Please also follow our [Code of Conduct](CODE_OF_CONDUCT.md).
