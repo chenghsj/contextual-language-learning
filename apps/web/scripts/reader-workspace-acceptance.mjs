@@ -424,6 +424,120 @@ try {
     console.log(`PASS small phone ${width}x${height}: reading area ${before}px → ${after}px`);
     await context.close();
   }
+  for (const [width, height] of [
+    [320, 568],
+    [375, 667],
+  ]) {
+    const context = await browser.newContext({
+      viewport: { width, height },
+      hasTouch: true,
+      isMobile: true,
+      colorScheme: "light",
+      reducedMotion: "reduce",
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    await mockYouTube(page);
+    // Words inside a sentence are inline targets and keep the text's line height.
+    const smallTargets = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll(".app-shell :is(button, a[href], input)")]
+          .filter(element => element.dataset.ui !== "source-chunk-hover")
+          .map(element => ({ element, box: element.getBoundingClientRect() }))
+          .filter(({ box }) => box.width > 0 && (box.width < 43.5 || box.height < 43.5))
+          .map(
+            ({ element, box }) =>
+              `${element.getAttribute("aria-label") ?? element.textContent} ${box.width}x${box.height}`,
+          ),
+      );
+    const contrast = locator =>
+      locator.evaluate(element => {
+        const canvas = document.createElement("canvas").getContext("2d");
+        const pixel = color => {
+          canvas.clearRect(0, 0, 1, 1);
+          canvas.fillStyle = color;
+          canvas.fillRect(0, 0, 1, 1);
+          return [...canvas.getImageData(0, 0, 1, 1).data];
+        };
+        const luminance = color =>
+          pixel(color)
+            .slice(0, 3)
+            .map(value => value / 255)
+            .map(value => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4))
+            .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+        let surface = element;
+        while (surface.parentElement && pixel(getComputedStyle(surface).backgroundColor)[3] < 255)
+          surface = surface.parentElement;
+        const [light, dark] = [
+          luminance(getComputedStyle(element).color),
+          luminance(getComputedStyle(surface).backgroundColor),
+        ].sort((a, b) => b - a);
+        return (light + 0.05) / (dark + 0.05);
+      });
+    await page.goto(server.resolvedUrls.local[0] + "?demo=1");
+    const cards = page.locator(".cards > li");
+    await cards.first().waitFor();
+    assert.deepEqual(await smallTargets(), [], "library controls are at least 44px");
+    for (const theme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme: theme });
+      for (const selector of [".eyebrow", ".card-bottom"]) {
+        const ratio = await contrast(page.locator(selector).first());
+        assert.ok(ratio >= 4.5, `${theme} ${selector} contrast is ${ratio}`);
+      }
+    }
+    await page.emulateMedia({ colorScheme: "light" });
+    const materialRefresh = await page.getByRole("button", { name: "重新整理教材" }).boundingBox();
+    await page.getByRole("tab", { name: "收藏" }).click();
+    assert.deepEqual(
+      await page.getByRole("button", { name: "重新整理收藏" }).boundingBox(),
+      materialRefresh,
+      "refresh stays in the same place in both lists",
+    );
+    await page.getByRole("tab", { name: "所有教材" }).click();
+    await cards.filter({ hasText: "雲端自訂筆記" }).getByRole("button").click();
+    const heading = page.locator(".reading h3").first();
+    await heading.waitFor();
+    assert.ok(
+      await heading.evaluate(
+        element =>
+          element.getBoundingClientRect().top -
+            element.previousElementSibling.getBoundingClientRect().bottom >=
+          16,
+      ),
+      "custom content subheadings are separated from the preceding block",
+    );
+    await page.getByRole("button", { name: "返回內容庫" }).click();
+    await cards.filter({ hasText: "完整情境教材" }).getByRole("button").click();
+    const scroll = page.locator('[data-ui="lessonContent"]');
+    await scroll
+      .getByRole("button", { name: /^播放這句/ })
+      .first()
+      .waitFor();
+    assert.deepEqual(await smallTargets(), [], "reader controls are at least 44px");
+    const before = await scroll.boundingBox();
+    assert.ok(before.height >= 40, `reading area keeps ${before.height}px`);
+    const touch = await context.newCDPSession(page);
+    const point = { x: width / 2, y: before.y + before.height / 2 };
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    for (let step = 1; step <= 12; step++)
+      await touch.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: point.x, y: point.y - step * 8 }],
+      });
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.locator('iframe[title^="YouTube 影片："]').waitFor({ state: "hidden" });
+    assert.deepEqual(await smallTargets(), [], "collapsed reader controls are at least 44px");
+    const panel = await page.locator("#reader-video").boundingBox();
+    const show = await page.getByRole("button", { name: "顯示影片", exact: true }).boundingBox();
+    assert.ok(show.y + show.height <= panel.y + panel.height + 0.5, "show video is not clipped");
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
+      false,
+    );
+    await page.screenshot({ path: join(output, `touch-${width}x${height}.png`) });
+    console.log(`PASS touch phone ${width}x${height}: 44px targets, contrast, finger scroll`);
+    await context.close();
+  }
   await writeFile(join(output, "workspace-results.json"), JSON.stringify(results, null, 2));
 } finally {
   await browser?.close();

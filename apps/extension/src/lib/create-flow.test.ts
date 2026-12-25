@@ -201,7 +201,7 @@ test("Create navigation allows only completed steps and blocks an empty custom p
     await act(async () => button("下一步").click());
     assert.equal(view.flow.state.createStep, 2);
     const submit = view.container.querySelector('[data-ui="create-footer"] button:last-child')!;
-    for (const token of ["text-xs", "font-semibold", "whitespace-normal", "wrap-anywhere"])
+    for (const token of ["text-sm", "font-medium", "whitespace-normal", "wrap-anywhere"])
       assert.ok(submit.classList.contains(token), "Create action must retain " + token);
     assert.doesNotMatch(submit.className, /\bbg-(?:red|green)/);
 

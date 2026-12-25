@@ -46,6 +46,8 @@ Notable user-facing changes to AI-powered Contextual Language Learning are recor
 - Added validated Chromium/Host release packaging with SHA-256 checksums.
 - Added opt-in local folder / experimental Google Drive destination selection, duplicate preflight and explicit regeneration confirmation.
 - Added checkpointed generation, saved job recovery and independent document-publishing retry.
+- In the web reader, use 44px controls on touch screens, darken small orange text, separate custom content subheadings and keep the refresh button in the same place in both lists.
+- In the extension, use the same text size for the create button as for the other steps, separate the video and content settings on the confirmation page and scroll an expanded AI service fully into view.
 
 ## [0.1.0] — planned
 

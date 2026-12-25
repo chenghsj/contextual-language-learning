@@ -52,8 +52,12 @@ export function VideoReadingLayout({
   }));
   const stacked = viewport.width < 1024 || collapsed;
   const shortLandscape = viewport.width < 1024 && viewport.height <= 560;
+  // Touch screens use a 44px button in this row; see the coarse pointer rules in styles.css.
+  const [collapsedHeight] = useState(() =>
+    window.matchMedia("(pointer: coarse)").matches ? 46 : 36,
+  );
   const videoHeight = collapsed
-    ? 36
+    ? collapsedHeight
     : shortLandscape
       ? "100%"
       : Math.max(200, Math.min(((viewport.width - 24) * 9) / 16, viewport.height * 0.32)) + 46;
