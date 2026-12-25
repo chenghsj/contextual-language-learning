@@ -5,10 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "../apps/extension/node_modules/playwright/index.mjs";
 
-// Keep every platform's branding derived from the supplied original artwork.
+// Keep every platform's branding derived from one vector original.
 const root = new URL("../", import.meta.url);
-const source = await readFile(new URL("assets/branding/icon.png", root));
-const image = "data:image/png;base64," + source.toString("base64");
+const source = await readFile(new URL("assets/branding/icon.svg", root), "utf8");
 const web = "apps/web/public/icons/";
 const extension = "apps/extension/public/icons/";
 const catalog = "apps/ios/ContextualLearning/Resources/Assets.xcassets/";
@@ -18,34 +17,37 @@ for (const path of [web, extension, appIcon]) await mkdir(new URL(path, root), {
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
   const page = await browser.newPage();
-  async function png(path, size, background, scale = 1) {
+  // Full-bleed icons drop the rounded corners because the system crops its own.
+  async function png(path, size, { fullBleed = false, markScale = 1 } = {}) {
     const data = await page.evaluate(
-      async ({ image, size, background, scale }) => {
+      async ({ source, size, fullBleed, markScale }) => {
+        const svg = new DOMParser().parseFromString(source, "image/svg+xml");
+        const root = svg.documentElement;
+        root.setAttribute("width", size);
+        root.setAttribute("height", size);
+        if (fullBleed) svg.getElementById("tile").setAttribute("rx", "0");
+        svg
+          .getElementById("mark")
+          .setAttribute("transform", `translate(64 64) scale(${markScale}) translate(-64 -64)`);
         const artwork = new Image();
-        artwork.src = image;
+        artwork.src =
+          "data:image/svg+xml," + encodeURIComponent(new XMLSerializer().serializeToString(root));
         await artwork.decode();
         const canvas = document.createElement("canvas");
         canvas.width = canvas.height = size;
-        const context = canvas.getContext("2d", { alpha: !background });
-        if (background) {
-          context.fillStyle = background;
-          context.fillRect(0, 0, size, size);
-        }
-        context.imageSmoothingQuality = "high";
-        const padding = (size * (1 - scale)) / 2;
-        context.drawImage(artwork, padding, padding, size * scale, size * scale);
+        canvas.getContext("2d", { alpha: !fullBleed }).drawImage(artwork, 0, 0, size, size);
         return canvas.toDataURL("image/png").split(",")[1];
       },
-      { image, size, background, scale },
+      { source, size, fullBleed, markScale },
     );
     await writeFile(new URL(path, root), Buffer.from(data, "base64"));
   }
-  for (const size of [16, 32, 48]) await png(extension + `icon${size}.png`, size);
-  await writeFile(new URL(extension + "icon128.png", root), source);
-  for (const size of [180, 192, 512]) await png(web + `icon${size}.png`, size);
-  // Maskable launchers may crop to a circle; keep the artwork in the safe area.
-  await png(web + "icon-maskable512.png", 512, "#faf9f5", 0.7);
-  await png(appIcon + "AppIcon.png", 1024, "#faf9f5", 0.8);
+  for (const size of [16, 32, 48, 128]) await png(extension + `icon${size}.png`, size);
+  for (const size of [192, 512]) await png(web + `icon${size}.png`, size);
+  await png(web + "icon180.png", 180, { fullBleed: true });
+  // Maskable launchers may crop to a circle; keep the chameleon in the safe area.
+  await png(web + "icon-maskable512.png", 512, { fullBleed: true, markScale: 0.8 });
+  await png(appIcon + "AppIcon.png", 1024, { fullBleed: true });
   execFileSync("swift", [
     "-module-cache-path",
     join(tmpdir(), "cll-icon-swift-cache"),
@@ -56,10 +58,7 @@ try {
   await browser.close();
 }
 
-await writeFile(
-  new URL(web + "icon.svg", root),
-  `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><image width="128" height="128" href="${image}"/></svg>\n`,
-);
+await writeFile(new URL(web + "icon.svg", root), source);
 await writeFile(
   new URL(catalog + "Contents.json", root),
   JSON.stringify({ info: { author: "xcode", version: 1 } }, null, 2) + "\n",
