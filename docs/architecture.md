@@ -1,6 +1,6 @@
 # Contextual Language Learning 整體架構
 
-本文件依 2026-10-17 的開發工作目錄整理。專案採 pnpm monorepo：Chrome 擴充功能提供學習介面與影片整合，本機 Native Messaging Host 負責 AI、教材檔案與系統功能，`@contextual/core` 定義兩端共用的資料契約與驗證。
+本文件依 2026-10-17 的開發工作目錄整理；版本常數、儲存位置、憑證與平台範圍於 2026-12-24 重新核對。專案採 pnpm monorepo：Chrome 擴充功能提供學習介面與影片整合，本機 Native Messaging Host 負責 AI、教材檔案與系統功能，`@contextual/core` 定義共用的資料契約與驗證。網頁版與 iPhone／iPad 版讀取 Google Drive 上的教材與收藏，不連接 Host。
 
 這是原始碼架構說明，不代表已安裝的擴充功能、Host、外部帳號或正式發行版本已通過驗收。README 與實作紀錄可能包含歷史描述；目前流程以本文件連結的程式入口與版本常數為準。
 
@@ -34,7 +34,9 @@ flowchart TB
   Host <-->|選用備份與還原| Drive[Google Drive]
 ```
 
-`packages/core` 是由兩端引用的共用程式庫，沒有獨立程序。Setup 是安裝／更新工具；一般使用時的 Host 由瀏覽器透過 Native Messaging 啟動，沒有獨立常駐 daemon。
+上圖是建立教材的路徑。網頁版（`apps/web`）與 iOS 版（`apps/ios`）是另外的閱讀端：網頁版直接從瀏覽器讀取 Drive，並可寫入收藏；iOS 版對 Drive 只讀，也能匯入檔案。兩者都沒有本專案的應用程式伺服器。
+
+`packages/core` 是共用程式庫，沒有獨立程序。Setup 是安裝／更新工具；一般使用時的 Host 由瀏覽器透過 Native Messaging 啟動，沒有獨立常駐 daemon。
 
 | 邊界     | 主要責任                                          | 程式入口                                                                                                                                    |
 | -------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -43,6 +45,8 @@ flowchart TB
 | 影片整合 | 平台辨識、字幕、播放狀態、跳轉、循環、倍速        | [`video/`](../apps/extension/src/video/)、[`content/`](../apps/extension/src/content/)                                                      |
 | 本機服務 | 協定分派、任務生命週期、AI、檔案、備份、語音      | [`local-host/src/index.ts`](../apps/local-host/src/index.ts)                                                                                |
 | 共用核心 | Zod schema、來源驗證、任務契約、Reader 投影、匯出 | [`core/src/index.ts`](../packages/core/src/index.ts)                                                                                        |
+| 網頁閱讀 | Drive 教材與收藏、離線快取、共用 Reader           | [`web/src/main.tsx`](../apps/web/src/main.tsx)                                                                                              |
+| iOS 閱讀 | 檔案匯入、Drive 下載、SQLite 教材庫、本機複習     | [`ios/README.md`](../apps/ios/README.md)                                                                                                    |
 
 ## 2. 目錄與依賴方向
 
@@ -64,13 +68,18 @@ apps/local-host/src/
   agents/          Pi runtime、模型、認證、provider、安全重試
   storage/         repository、發布、備份、逐文件同步
   drive/           Google OAuth、憑證與 Drive API
+  favorites/       收藏操作、快照與同步
   platform/        OS 路徑、語音、資料夾、品牌資料搬移
 apps/local-host/setup/   安裝／更新／移除本機服務的介面
+apps/web/src/            Drive 閱讀網站（PWA）與收藏寫入
+apps/ios/                SwiftUI 閱讀 App；contract/ 打包共用驗證
 packages/core/src/       共用契約、來源／教學驗證、展示轉換
+packages/ui/             Extension 與網站共用的介面元件
+packages/reader-ui/      共用的安全 Markdown 呈現
 scripts/                 安裝、檢查與發行包裝
 ```
 
-Extension 與 Host 都依賴 core，兩個 app 之間以訊息契約溝通。Host 的 `storage/ports.ts` 定義 repository 介面；`index.ts` 注入檔案實作、JobManager 與回覆函式。`host/dispatcher.ts` 驗證輸入後交給 generation、custom、lessons、publication、agents、drive、speech 等 handler。
+Extension 與 Host 都依賴 core，兩個 app 之間以訊息契約溝通。網站重用 Extension 的 Reader。iOS 由 `apps/ios/scripts/build-contract.mjs` 把 core 與部分 Extension 邏輯打包成內建的 JavaScript 契約；修改這些來源後必須重新產生，否則 CI 的 `--check` 會失敗。Host 的 `storage/ports.ts` 定義 repository 介面；`index.ts` 注入檔案實作、JobManager 與回覆函式。`host/dispatcher.ts` 驗證輸入後交給 generation、custom、lessons、publication、agents、drive、speech 等 handler。
 
 `App.tsx` 保留應用導航、全域偏好與跨頁事件。Create 的草稿恢復、步驟、分析範圍、本次設定覆寫、預估及送出條件由 [`use-create-flow.ts`](../apps/extension/src/hooks/use-create-flow.ts) 管理；[`create-frame.tsx`](../apps/extension/src/components/create-frame.tsx) 管理其導覽、捲動與 Footer。來源、內容設定及確認的 JSX 仍由 App 組裝。`GenerationSession` 的生命週期維持由 App 擁有，不隨 Create 導覽結束。
 
@@ -133,7 +142,7 @@ App / generation-session
 | 重新開啟              | 列表依 owner PID 辨識失去執行者的任務，標記 waiting，由使用者要求續跑 |
 | 背景斷線重連          | 最多依 1／2／4 秒重試，只握手與查詢狀態，不重送生成等副作用請求       |
 
-Checkpoint 保存候選、選材、完成批次、模型身份、修正狀態與用量。有效教學已收到但取消發生在完成提交前時，以 `pendingTeaching` 保存。續跑核對來源、版本與模型，重用已完成部分。特定 prompts-12／13 舊 V7 任務可在續跑時升級並記錄 `previousExecution`，不代表任意舊任務皆可恢復。
+Checkpoint 保存候選、選材、完成批次、模型身份、修正狀態與用量。有效教學已收到但取消發生在完成提交前時，以 `pendingTeaching` 保存。續跑核對來源、版本與模型，重用已完成部分。仍可讀取的舊版本任務在續跑時會升級未完成的部分，並以 `previousExecution` 記錄原版本，已完成結果與用量保留；不代表任意舊任務皆可恢復。
 
 [`agents/safe-retry.ts`](../apps/local-host/src/agents/safe-retry.ts) 僅對可辨識的安全拒絕最多追加兩次傳輸重試。未知是否已計費的失敗、空最終回覆不自動重送。程式驗證檢查資料一致性，不能單獨證明翻譯或語言教學品質。
 
@@ -143,21 +152,24 @@ Checkpoint 保存候選、選材、完成批次、模型身份、修正狀態與
 
 依保守 UTF-8 byte 預算規劃 segment／merge 節點，分段生成 Markdown 再階層整合，每個節點保存結果。輸入 fingerprint、workflow／prompt／schema 及模型固定；不相容時拒絕續跑。最終輸出已取得但存檔失敗時，可重試保存而不重新生成。
 
-Viewer 阻擋 raw HTML、可執行連結與遠端圖片。重新生成建立新文件 ID 並連回前一版本。刪除文件、清除歷史、刪除遠端備份與已匯出副本是不同操作。自訂備份以 Markdown 及 checksum 關聯 metadata 交付，支援部分上傳重試與還原驗證。
+Viewer 阻擋 raw HTML、可執行連結與遠端圖片。重新生成建立新文件 ID 並連回前一版本。刪除文件、清除歷史、刪除遠端備份與已匯出副本是不同操作。清除自訂任務的歷史目前只設定 `historyHidden`，任務檔仍保留提示詞與來源。自訂備份以 Markdown 及 checksum 關聯 metadata 交付，支援部分上傳重試與還原驗證。
 
 ## 7. 儲存與同步
 
-| 資料               | 保存位置／責任                                                                                                                   |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| 介面與生成偏好     | `chrome.storage.local` 的 `preferencesV2`，由 store 驗證、訂閱並排序寫入                                                         |
-| 大型來源／建立草稿 | IndexedDB `cll-drafts`；不含憑證，字幕草稿管理影片／語言及過期回覆                                                               |
-| 學習位置           | 瀏覽器的 `contextualStudyV5:<documentId>`；保留的名稱不代表教材版本                                                              |
-| 標準教材／任務     | `~/Documents/Contextual Language Learning/data-v7/`，含影片資料夾、`jobs/`、`lesson-records/`                                    |
-| 自訂內容           | `~/Documents/Contextual Language Learning/custom-v1/`，含 `documents/`（`metadata.json`／`content.md`）、`jobs/`、`job-records/` |
-| AI 憑證            | OS 對應 app config root 下的 `pi/auth.json`，與其他 CLI 認證分開                                                                 |
-| Google 憑證        | `drive/oauth.ts`／`keychain-credentials.ts` 管理，與 AI 憑證分開                                                                 |
-| 選用副本           | 使用者核准資料夾中的 JSON／Markdown                                                                                              |
-| 選用遠端備份       | Google Drive，由 Host 管理帳號、修訂、checksum、上傳及還原                                                                       |
+| 資料               | 保存位置／責任                                                                                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 介面與生成偏好     | `chrome.storage.local` 的 `preferencesV2`，由 store 驗證、訂閱並排序寫入                                                                                            |
+| 大型來源／建立草稿 | IndexedDB `cll-drafts`；不含憑證，字幕草稿管理影片／語言及過期回覆                                                                                                  |
+| 學習位置           | 瀏覽器的 `contextualStudyV5:<documentId>`；保留的名稱不代表教材版本                                                                                                 |
+| 標準教材／任務     | `~/Documents/Contextual Language Learning/data-v7/`，含影片資料夾、`jobs/`、`lesson-records/`                                                                       |
+| 自訂內容           | `~/Documents/Contextual Language Learning/custom-v1/`，含 `documents/`（`metadata.json`／`content.md`）、`jobs/`、`job-records/`                                    |
+| 收藏               | `~/Documents/Contextual Language Learning/user-data/favorites-v1/` 的獨立快照與操作紀錄；開啟同步後另存 Drive                                                       |
+| AI 憑證            | macOS Keychain、Windows DPAPI 加密檔（`pi/credentials.dpapi`）或 Linux Secret Service，無明文備援；見 [AI credential storage](./ai-credential-storage.md)           |
+| Google 憑證        | Refresh token 在 macOS Keychain，帳號 ID／email 在設定目錄的 `google-accounts.json`；Host 登入目前只支援 macOS，由 `drive/oauth.ts`／`keychain-credentials.ts` 管理 |
+| 選用副本           | 使用者核准資料夾中的 JSON／Markdown                                                                                                                                 |
+| 選用遠端備份       | Google Drive，由 Host 管理帳號、修訂、checksum、上傳及還原                                                                                                          |
+| 網站本機資料       | IndexedDB `cll-favorite-reader`（清單、離線副本、待送收藏）、localStorage（帳號、位置、外觀）、sessionStorage（短效 token）                                         |
+| iOS 本機資料       | App 私有目錄的 `ContextualLearning/library.sqlite`；Google 登入由官方 SDK 保存                                                                                      |
 
 列表列舉影片資料夾時會一併保留檔案路徑，直接讀取與驗證教材，避免每份文件再次搜尋全部資料夾。排序、上限及重複 ID 的錯誤保持一致。內容損壞的檔案會略過，並在 `lessons`／`customDocuments` 回覆的 `unreadable` 列出 ID，由內容庫提示；直接讀取該檔仍會報錯，權限或磁碟錯誤仍使整個列表失敗。目前仍讀取完整教材，尚未建立持久摘要索引。
 
@@ -182,7 +194,7 @@ Viewer 阻擋 raw HTML、可執行連結與遠端圖片。重新生成建立新�
 
 **影片平台。** [`VideoAdapter`](../apps/extension/src/video/types.ts) 用可選方法宣告字幕、狀態、seek、loop、倍速及 timestamp link 等能力，YouTube／Netflix 各自實作；匯入來源仍可閱讀。Content script 與 MAIN world bridge 接通頁面播放器。新增平台還需個別檢查 manifest 權限，註冊 adapter 本身不授予網站存取權。Netflix 字幕文件由 worker 驗證 sender／watch ID 後從 allowlist 網域抓取；內部播放器 API 仍屬實驗整合。
 
-**AI provider。** core 的 `pi-providers.ts` 是共享 registry，Host 的 `provider-registry.ts` 設定 adapter。當前固定 Pi SDK **1.0.4**、`pi-antigravity` **0.10.0**，相容 patch 隨 lockfile 納入建置。ModelRuntime 依產品認證目錄共用；每次呼叫建立獨立記憶體 Session，禁用 tools 及全域／專案 skills、prompts、AGENTS、extensions 探索。登入輸入只暫存並轉交 Host，登入 UI 以 operation／prompt ID 拒絕過期事件。
+**AI provider。** core 的 `pi-providers.ts` 是共享 registry，Host 的 `provider-registry.ts` 設定 adapter。當前固定 Pi SDK **1.5.2**、`pi-antigravity` **0.14.0**，相容 patch 隨 lockfile 納入建置。ModelRuntime 依產品認證目錄共用；每次呼叫建立獨立記憶體 Session，禁用 tools 及全域／專案 skills、prompts、AGENTS、extensions 探索。登入輸入只暫存並轉交 Host，登入 UI 以 operation／prompt ID 拒絕過期事件。
 
 模型清單採 SDK authentication／provider filter 及適用的動態 catalog；`getAvailable()` 不普遍等於帳號 entitlement、剩餘額度或生成成功保證。初始輸入估算不執行 inference；API 參考價格不等於實際帳單，未知用量保持未知。斷開 AI 服務刪除產品憑證，不等於在 provider 撤銷授權。
 
@@ -197,15 +209,15 @@ Antigravity 只接入 OAuth、聊天模型與 transport，不載入上游工具�
 | 標準教材             | schema `7`                                                                              | `packages/core/src/schema.ts`               |
 | 標準任務 snapshot    | schema `5`                                                                              | `packages/core/src/jobs.ts`                 |
 | 精簡任務紀錄         | schema `1`                                                                              | `apps/local-host/src/storage/ports.ts`      |
-| Workflow／prompt     | `learning-points-v7-1`／`learning-points-prompts-14`                                    | core `schema.ts`                            |
-| 語言／程度／驗證策略 | `learning-language-strategies-4`／`learning-level-strategies-1`／`program-validation-1` | core `schema.ts`                            |
+| Workflow／prompt     | `learning-points-v7-1`／`learning-points-prompts-21`                                    | core `schema.ts`                            |
+| 語言／程度／驗證策略 | `learning-language-strategies-5`／`learning-level-strategies-1`／`program-validation-3` | core `schema.ts`                            |
 | 自訂內容             | `custom-v1`，`custom-markdown-1`／`custom-prompt-1`                                     | core `custom.ts`／Host `custom-pipeline.ts` |
-| Native Messaging     | protocol `12`                                                                           | core `native-messaging.ts`                  |
+| Native Messaging     | protocol `19`                                                                           | core `native-messaging.ts`                  |
 | Native Host 名稱     | `dev.contextual.language_learning`                                                      | Extension controller／安裝腳本              |
 
 業務連線須先通過 package version、protocol 及 `pi-sdk` mode 握手。設定健康檢查另開一次性 Native 連線，驗證當下註冊及啟動器，避免舊 port 掩蓋更新／移除結果；不相容時保留版本資訊供 UI 顯示，阻擋業務請求。
 
-目前標準教材以 V7 為範圍，可讀的 prompts-12／13 V7 是明確相容例外。舊 `data-v5/`、`data-v6/` 保留於原位置，沒有自動轉換或合併進素材庫。品牌搬移是獨立操作：Host 首次啟動先複製舊名稱的設定／文件，保留原件，以 marker 防重複，遇衝突停止；不會升級教材 schema。
+目前標準教材以 V7 為範圍，較早的 prompts-12 至 20 若搭配 `readableLearningExecution()` 列出的策略版本仍可讀取；目前可備份至 Drive 及從 Drive 還原的是 prompts-20 與 21。舊 `data-v5/`、`data-v6/` 保留於原位置，沒有自動轉換或合併進素材庫。品牌搬移是獨立操作：Host 首次啟動先複製舊名稱的設定／文件，保留原件，以 marker 防重複，遇衝突停止；不會升級教材 schema。
 
 開發以 `pnpm dev` 啟動 CRXJS HMR，`127.0.0.1:5174` 使用 `dist-dev`；production 以 Vite 加 content-script build 產出 `apps/extension/dist`。MAIN world 的 `document_start` bridge 改動須重新載入影片頁面。Host 用 esbuild 打包 SDK 與平台 helper 到 `apps/local-host/dist`，修改後還須安裝到對應瀏覽器／extension ID。
 

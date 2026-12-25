@@ -4,11 +4,28 @@ Notable user-facing changes to AI-powered Contextual Language Learning are recor
 
 ## [Unreleased]
 
+- Add a web reader for lessons, custom content and favorites stored in Google Drive. It works in the browser without the extension or local service, can add and remove favorites, keeps recently opened items for offline reading and can be installed as an app.
+- Add an iPhone and iPad reader (iOS / iPadOS 17 or later). Import lesson files or download from Google Drive, read with system speech, play YouTube segments, open linked Netflix Moments clips and keep a local review list. It must currently be built from source.
+- Add favorites for lesson scenes and custom content. Favorites are independent copies, so deleting the original lesson keeps them. Optional Google Drive sync shares them with the web and iOS readers.
+- Add custom content: write your own prompt to create summaries, vocabulary lists or other Markdown notes from subtitles. Interrupted tasks can resume, and results can be renamed, exported, regenerated, deleted and backed up.
+- Add system speech for sentences, expressions and examples, with voice and speed settings. It uses installed high-quality voices on macOS 13 or later, with Siri voice downloads on Apple silicon Macs running macOS 26 or later. Windows support is experimental and needs a separately installed voice adapter; Linux is not supported.
+- Add Traditional and Simplified Chinese as learning languages.
+- Choose which part of timed subtitles to analyze, and see an estimate of the input size before generating.
+- Edit subtitles before creating a lesson, correct subtitle timing on YouTube videos, and keep a separate draft for each video and language. Subtitles now load automatically when the side panel is open on a supported video.
+- Queue several tasks, read finished scenes while a sufficiently large model is still creating the rest of a lesson, and delete local lessons from the library.
+- Connect AI providers with an account or API key through the bundled Pi SDK, or use a compatible local or custom model server. This replaces the earlier CLI agents and their account Profiles.
+- Store AI credentials in macOS Keychain, Windows DPAPI or Linux Secret Service instead of a plaintext file. Existing credentials are moved on first use. Linux needs `secret-tool` and an unlocked keyring.
+- Add graphical setup packages that install, update and remove the local service on macOS, Windows and Linux.
+- Use a new lesson format. Lessons saved by earlier development versions stay on disk in their original folders but do not appear in the library.
 - Clearing an ended custom task from history now deletes its prompt, source and generated results from disk instead of only hiding it, and keeps a small record so backups of a completed document continue. Custom tasks cleared in earlier versions are deleted the next time the task list loads.
 - Review generated lessons against the source subtitles with every sufficiently large model and reasoning setting, not only automatic Gemini 3.8 Flash. Generation takes longer and uses more tokens. Small models and very long transcripts still use the unreviewed pipeline.
 - Finish lessons whose review still reports errors and mark the affected sentences in the reader, scene favorites, the iOS app and Markdown, instead of failing the whole lesson. Resuming a lesson that previously stopped at this check completes it.
 - On iPhone and iPad, scale all reading text with the text-size setting, show every learning language by name, show saved readings for examples, put sentence controls in one row of larger targets, open the next scene from the end of the current one, and remember the translation and pronunciation choices.
 - Apply the existing Korean, Indonesian, Thai and Portuguese accuracy rules while writing explanations.
+- Fix Netflix subtitles that lost their later lines when a line break inside one subtitle left a blank line.
+- Keep automatic Google Drive backup on when a Drive check fails. The lesson being created is not backed up and is not uploaded automatically later.
+- Show readable lessons and custom content when a saved file is damaged, with a notice about the items that could not be read. Previously one damaged file hid the whole library. Update the extension and local service together to see the notice.
+- Rewrite the privacy and security documents to match the current extension, local service, web reader and iOS app.
 - Rename the product to AI-powered Contextual Language Learning and update its video-based, contextual-learning descriptions across extension metadata, UI and documentation.
 - Use Contextual Language Learning in Drive sign-in pages, Native Host descriptions, release titles and download filenames; migrate local data to the new folders while retaining recovery copies, read legacy Drive metadata and copy existing Keychain credentials on use. Reinstall the local service for the new Native Host registration.
 
@@ -18,10 +35,7 @@ Notable user-facing changes to AI-powered Contextual Language Learning are recor
 
 - Add a one-click Netflix caption action for readable subtitle tracks in the active watch session, retaining original timestamps and treating manual imports as a fallback. Netflix compatibility remains experimental and requires live account testing.
 
-- Fix AGY 1.2.11 model discovery when its model table is emitted on stderr or uses nonbreaking-space columns; keep the CLI model IDs for generation.
-
 - Add OS-specific Native Messaging installers, native folder pickers and Windows binary launcher; distribute macOS, Windows and Linux Host ZIPs with checksums.
-- Add fixed-command CLI model discovery and named Claude/Codex account Profiles; keep CLI default and custom model fallbacks without copying credentials.
 - Show actionable Native Host registration instructions using the current extension ID.
 
 - Prepared MIT licensing, contribution and security/privacy documentation, issue and pull-request templates.
