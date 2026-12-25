@@ -182,3 +182,20 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate {
         } catch { notice = "朗讀已停止，音訊狀態無法更新。" }
     }
 }
+
+#if DEBUG
+    /// Never finishes on its own, so UI tests can pause a short sentence without racing it.
+    @MainActor
+    final class HeldSpeechSynthesizer: SpeechSynthesizing {
+        weak var delegate: AVSpeechSynthesizerDelegate?
+        private(set) var isSpeaking = false
+
+        func speak(_ utterance: AVSpeechUtterance) { isSpeaking = true }
+        func stopSpeaking(at boundary: AVSpeechBoundary) -> Bool {
+            isSpeaking = false
+            return true
+        }
+        func pauseSpeaking(at boundary: AVSpeechBoundary) -> Bool { isSpeaking }
+        func continueSpeaking() -> Bool { isSpeaking }
+    }
+#endif

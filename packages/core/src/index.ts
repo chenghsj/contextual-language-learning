@@ -36,6 +36,7 @@ export * from "./source-units";
 
 export * from "./favorites";
 export * from "./favorite-catalog";
+export * from "./plain-excerpt";
 
 export * from "./local-model";
 export * from "./custom-model";

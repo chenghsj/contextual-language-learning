@@ -24,6 +24,9 @@ Notable user-facing changes to AI-powered Contextual Language Learning are recor
 - Apply the existing Korean, Indonesian, Thai and Portuguese accuracy rules while writing explanations.
 - Fix Netflix subtitles that lost their later lines when a line break inside one subtitle left a blank line.
 - Keep automatic Google Drive backup on when a Drive check fails. The lesson being created is not backed up and is not uploaded automatically later.
+- Use the selected interface language in task completion and error messages. They previously followed the browser language.
+- Show favorite previews of custom content as plain text instead of Markdown source.
+- In the web reader, collapse an idle video when you start reading on a small phone, confirm before signing out clears the offline copies on the device, and align the search field on phones.
 - Show readable lessons and custom content when a saved file is damaged, with a notice about the items that could not be read. Previously one damaged file hid the whole library. Update the extension and local service together to see the notice.
 - Rewrite the privacy and security documents to match the current extension, local service, web reader and iOS app.
 - Rename the product to AI-powered Contextual Language Learning and update its video-based, contextual-learning descriptions across extension metadata, UI and documentation.
@@ -44,6 +47,8 @@ Notable user-facing changes to AI-powered Contextual Language Learning are recor
 - Added validated Chromium/Host release packaging with SHA-256 checksums.
 - Added opt-in local folder / experimental Google Drive destination selection, duplicate preflight and explicit regeneration confirmation.
 - Added checkpointed generation, saved job recovery and independent document-publishing retry.
+- In the web reader, use 44px controls on touch screens, darken small orange text, separate custom content subheadings and keep the refresh button in the same place in both lists.
+- In the extension, use the same text size for the create button as for the other steps, separate the video and content settings on the confirmation page and scroll an expanded AI service fully into view.
 
 ## [0.1.0] — planned
 

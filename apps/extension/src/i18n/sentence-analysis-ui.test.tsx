@@ -756,7 +756,7 @@ test("fragment lookup updates in place, preserves the complete reading, and clos
     assert.equal(container.querySelector('[data-ui="close-chunk"]'), null);
     await click(buttons[1]);
     assert.equal(container.querySelector('[data-ui="selectedChunkMeaning"]'), null);
-    assert.equal(document.activeElement, buttons[1]);
+    assert.equal(document.activeElement === buttons[1], true);
     assert.equal(buttons[1].getAttribute("aria-checked"), "false");
     await click(buttons[0]);
     await click(buttons[0]);

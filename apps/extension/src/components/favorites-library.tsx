@@ -1,7 +1,12 @@
 import React, { useEffect, useId, useState, useSyncExternalStore } from "react";
 import { Bookmark, Cloud, LoaderCircle, RefreshCw, Search, Settings2 } from "lucide-react";
 import { toast } from "sonner";
-import { LEARNING_LANGUAGES, type DriveAccount, type FavoriteSummary } from "@contextual/core";
+import {
+  LEARNING_LANGUAGES,
+  plainExcerpt,
+  type DriveAccount,
+  type FavoriteSummary,
+} from "@contextual/core";
 import { getFavoritesStore, favoriteStateKey } from "../lib/favorites-store";
 import { favoritesCopy } from "../i18n/favorites";
 import type { UiLocale } from "../i18n/messages";
@@ -322,7 +327,7 @@ export function FavoritesLibrary({
                       : item.language.toUpperCase()}
                 </span>
                 <span className="line-clamp-2 max-w-full break-words text-xs leading-relaxed text-muted-foreground">
-                  {item.excerpt}
+                  {item.kind === "custom" ? plainExcerpt(item.excerpt) : item.excerpt}
                 </span>
                 {item.pending && syncEnabled && (
                   <span className="text-xs text-muted-foreground">{copy.pending}</span>

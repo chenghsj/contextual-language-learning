@@ -169,14 +169,23 @@ export function PiSettings({
   useEffect(() => {
     const item = expandedService.current;
     if (!detail || !item || !connectedServices.current) return;
-    // Switching providers can also close the previous row above this one.
-    const animations = Array.from(
-      connectedServices.current.querySelectorAll('[data-slot="accordion-content"]'),
-    ).flatMap(content => content.getAnimations?.() ?? []);
+    // Switching providers can also close the previous row above this one. Radix restarts the
+    // animation while measuring the content, so wait again if a new one replaced the first.
+    const runningAnimations = () =>
+      Array.from(
+        connectedServices.current?.querySelectorAll('[data-slot="accordion-content"]') ?? [],
+      )
+        .flatMap(content => content.getAnimations?.() ?? [])
+        .filter(animation => animation.playState === "running");
     let cancelled = false;
-    void Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+    void (async () => {
+      let running = runningAnimations();
+      while (running.length && !cancelled) {
+        await Promise.allSettled(running.map(animation => animation.finished));
+        running = runningAnimations();
+      }
       if (!cancelled) revealSettingsContent(item);
-    });
+    })();
     return () => {
       cancelled = true;
     };

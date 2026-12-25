@@ -142,7 +142,11 @@ import { piCopy } from "./i18n/pi";
 import { HostConnectionSettings } from "./components/host-connection-settings";
 import { hostConnectionCopy } from "./i18n/host-connection";
 import { isPiProviderId } from "./agent-selection";
-import { GenerationSession, type GenerationState } from "./native/generation-session";
+import {
+  GenerationSession,
+  type GenerationEvent,
+  type GenerationState,
+} from "./native/generation-session";
 import { AlertCircle } from "lucide-react";
 import { SidePanelNavigation, type SidePanelPage } from "./components/side-panel-navigation";
 import { Button } from "./components/ui/button";
@@ -335,6 +339,7 @@ function AppContent() {
   const [previewInfo, setPreviewInfo] = useState<JobPreviewInfo | null>(null);
   const previewRef = useRef<JobPreviewInfo | null>(null);
   const previewConnectionRef = useRef<string | undefined>(undefined);
+  const handleGenerationEvent = useRef<(event: GenerationEvent) => void>(() => {});
   const notifiedPreviewJobs = useRef(new Set<string>());
   const previewSession = useMemo(
     () =>
@@ -724,85 +729,88 @@ function AppContent() {
     };
   }, []);
 
-  useEffect(() => {
-    const unsubscribe = generationSession.subscribe(event => {
-      if (event.type === "state") {
-        setConnection(event.state.connection);
-        const nextConnection = event.state.connection?.status;
-        if (nextConnection === "ready" && previewConnectionRef.current !== "ready")
-          previewSession.reconnect();
-        previewConnectionRef.current = nextConnection;
-        setCancellations(event.state.cancellations ?? {});
-        onJobsConnectionStatus(event.state.connection?.status);
-        setChecking(event.state.checking);
-        setSubmitting(!!event.state.submitting);
-        setDuplicateWarning(event.state.duplicate);
-        setGenerating(!!event.state.active);
-        if (event.state.lastJobId) lastJobIdRef.current = event.state.lastJobId;
-        if (event.state.active?.summary) updateJob(event.state.active.summary);
-        for (const run of event.state.queue ?? []) {
-          if (run.summary) updateJob(run.summary);
-        }
-        return;
+  // The session is subscribed once, but its events must use the current render: the saved
+  // interface language loads after mount and can change later.
+  handleGenerationEvent.current = event => {
+    if (event.type === "state") {
+      setConnection(event.state.connection);
+      const nextConnection = event.state.connection?.status;
+      if (nextConnection === "ready" && previewConnectionRef.current !== "ready")
+        previewSession.reconnect();
+      previewConnectionRef.current = nextConnection;
+      setCancellations(event.state.cancellations ?? {});
+      onJobsConnectionStatus(event.state.connection?.status);
+      setChecking(event.state.checking);
+      setSubmitting(!!event.state.submitting);
+      setDuplicateWarning(event.state.duplicate);
+      setGenerating(!!event.state.active);
+      if (event.state.lastJobId) lastJobIdRef.current = event.state.lastJobId;
+      if (event.state.active?.summary) updateJob(event.state.active.summary);
+      for (const run of event.state.queue ?? []) {
+        if (run.summary) updateJob(run.summary);
       }
-      if (event.type === "customDocument") {
-        toast.success(customContentCopy(localeRef.current).created, {
-          action: {
-            label: t("openLesson"),
-            onClick: () => void openCustomDocument(event.document.id),
-          },
+      return;
+    }
+    if (event.type === "customDocument") {
+      toast.success(customContentCopy(localeRef.current).created, {
+        action: {
+          label: t("openLesson"),
+          onClick: () => void openCustomDocument(event.document.id),
+        },
+      });
+      void loadLessons();
+      return;
+    }
+    if (event.type === "document") {
+      receiveGeneratedDocument(event.document);
+      return;
+    }
+    switch (event.type) {
+      case "admitted": {
+        createFlow.admitted(event.job);
+        const ui = activityCopy[localeRef.current];
+        toast.success(ui.addedToQueue, {
+          id: `admitted:${event.job.id}`,
+          description: event.job.sourceTitle,
+          action: { label: ui.viewActivity, onClick: () => openActivity() },
         });
-        void loadLessons();
-        return;
+        break;
       }
-      if (event.type === "document") {
-        receiveGeneratedDocument(event.document);
-        return;
-      }
-      switch (event.type) {
-        case "admitted": {
-          createFlow.admitted(event.job);
-          const ui = activityCopy[localeRef.current];
-          toast.success(ui.addedToQueue, {
-            id: `admitted:${event.job.id}`,
-            description: event.job.sourceTitle,
-            action: { label: ui.viewActivity, onClick: () => openActivity() },
-          });
-          break;
-        }
-        case "job":
-          updateJob(event.job);
+      case "job":
+        updateJob(event.job);
 
-          break;
-        case "progress":
-          setProgress(t("statusProgress", { completed: event.completed, total: event.total }));
-          break;
-        case "published":
-          break;
-        case "publicationFailed":
-          setError(t("publishFailed", { message: event.message }));
-          break;
-        case "backupPublished":
-          setBackupStatus(t("backupSaved"));
-          void loadJobs();
-          break;
-        case "backupFailed":
-          setBackupStatus(t("backupFailedMessage"));
-          void loadJobs();
-          break;
-        case "generationSettled":
-        case "backupsFinished":
-          void loadJobs();
-          break;
-        case "error":
-          if (/^(?:Error: )?This operation was aborted\.?$/.test(event.message)) {
-            setError("");
-            setNotice(piFeedback(uiLocale, event.message, "generation").message);
-          } else setError(event.message);
-          void loadJobs();
-          break;
-      }
-    });
+        break;
+      case "progress":
+        setProgress(t("statusProgress", { completed: event.completed, total: event.total }));
+        break;
+      case "published":
+        break;
+      case "publicationFailed":
+        setError(t("publishFailed", { message: event.message }));
+        break;
+      case "backupPublished":
+        setBackupStatus(t("backupSaved"));
+        void loadJobs();
+        break;
+      case "backupFailed":
+        setBackupStatus(t("backupFailedMessage"));
+        void loadJobs();
+        break;
+      case "generationSettled":
+      case "backupsFinished":
+        void loadJobs();
+        break;
+      case "error":
+        if (/^(?:Error: )?This operation was aborted\.?$/.test(event.message)) {
+          setError("");
+          setNotice(piFeedback(uiLocale, event.message, "generation").message);
+        } else setError(event.message);
+        void loadJobs();
+        break;
+    }
+  };
+  useEffect(() => {
+    const unsubscribe = generationSession.subscribe(event => handleGenerationEvent.current(event));
     return () => {
       unsubscribe();
       generationSession.dispose();
@@ -2684,7 +2692,7 @@ function AppContent() {
                   }
                 </p>
               </div>
-              <div className="flex min-w-0 items-center justify-between gap-2">
+              <div className="mt-2 flex min-w-0 items-center justify-between gap-2 border-t border-border pt-4">
                 <div className="grid min-w-0 gap-1">
                   <h3 className="text-ui-heading font-semibold">{ux.contentSettings}</h3>
                   <p>

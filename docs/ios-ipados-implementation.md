@@ -137,4 +137,13 @@ iPad 原生 UI 測試確認首次閱讀及切換複習後返回時，教材只�
 - 每句的播放、朗讀與加入複習收在同一排，點按區域至少 44 點；系統使用輔助功能字級時改為直排並顯示完整文字。含多句的語句組，複習按鈕放在最後一句，仍保存整組。
 - 場景結尾提供「下一個場景」；翻譯與讀音的顯示選擇保存在本機。
 
-此調整只在 Linux 檢查語法、格式、模型解碼與替身介面的型別，尚未以 Xcode 建置，也未執行模擬器、實機或 UI 測試。
+此調整起初只在 Linux 檢查語法、格式、模型解碼與替身介面的型別；其後由 CI 以 Xcode 26.6 建置，並在 iOS 26.5 的 iPhone 17 與 iPad Pro 11 吋模擬器執行。實機仍未驗證。
+
+## 閱讀位置與 CI 測試
+
+- CI 錄影顯示，iPhone 開啟影片後上滑原文，第一句到達頂端時 App 停止回應約六分鐘。閱讀位置改以 `onGeometryChange` 記錄在不觸發重繪的物件，不再使用 `scrollPosition` 綁定。
+- YouTube 會要求 CI 的共用位址登入。三項播放控制測試改用 DEBUG 專用的模擬播放器，只取代 YouTube 的介面，`youtube-player.js` 照常執行。能連上 YouTube 時，以 `TEST_RUNNER_LIVE_YOUTUBE=1` 執行即改用真實播放器。版面旋轉與外開 YouTube 的測試仍載入真實頁面。
+- 句子朗讀的暫停／繼續測試使用不會自行結束的 DEBUG 朗讀替身，避免短句先播完；真實聲音仍須以實機驗收。
+- 五項側邊欄或 iPad 鍵盤測試只在 iPad 執行，一項單欄教材庫測試只在 iPhone 執行；清單列於 `.github/workflows/ci.yml`。
+- 影片分隔線放手時，拖曳狀態可能已先清除，使位移重複計算（CI 錄影中拖 65 點卻移動 91 點）。拖曳中與放手後都改由已儲存的寬度起算。
+- CI 的模擬器無法完成「從檔案 App 匯入」測試：選檔後系統回報 `NSFileProviderErrorDomain -1005`，無法把檔案代號換回路徑，交給 App 的清單是空的；iPhone 與 iPad 紀錄相同。CI 因此排除 `testImportsJSONThroughSystemFilesPicker`，發佈前須在本機模擬器或實機驗證，方式見 `apps/ios/README.md`。

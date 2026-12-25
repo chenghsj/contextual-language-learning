@@ -1,7 +1,7 @@
 {
   "contractVersion": 1,
-  "sourceHash": "89e0ed72a67918a18f37365821fdfbdf6251c054555270e27ea9eaac73dbc82f",
-  "bundleHash": "1e5ccae2a3ae0854045e576984438d696b92174e32b1b058ae7d4f72337715cb",
+  "sourceHash": "6fe8ff73a36e11cd34df78869bd5cda4ca2ae0c72522fd11fd41dc997e3d22fd",
+  "bundleHash": "fe75d570a331b609e3c3bc41e442b9f51ed3f47e85af1a986593beda31d06e0e",
   "inputs": [
     "apps/extension/src/i18n/quality-concerns.ts",
     "apps/extension/src/lib/time-display.ts",
@@ -166,6 +166,7 @@
     "packages/core/src/native-messaging.ts",
     "packages/core/src/netflix.ts",
     "packages/core/src/pi-providers.ts",
+    "packages/core/src/plain-excerpt.ts",
     "packages/core/src/playback-timing.ts",
     "packages/core/src/preferences.ts",
     "packages/core/src/pronunciation-reading.ts",

@@ -107,15 +107,8 @@ struct YouTubePlaybackLayout<Content: View>: View {
     let playback: YouTubePlaybackModel
     @ViewBuilder let content: Content
     @AppStorage("readerVideoFraction") private var videoFraction = 0.0
-    @GestureState private var splitDrag: SplitDrag?
+    @GestureState private var splitDrag: CGFloat = 0
     @Environment(\.appPalette) private var palette
-
-    private struct SplitDrag {
-        let startWidth: CGFloat
-        let translation: CGFloat
-
-        var width: CGFloat { startWidth + translation }
-    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -125,10 +118,14 @@ struct YouTubePlaybackLayout<Content: View>: View {
                 && (size.width >= 760 || (size.height < 440 && size.width >= 680))
             let minimumPanel = CGFloat(280)
             let maximumPanel = max(minimumPanel, size.width - 344)
-            let proposed =
-                splitDrag?.width
-                ?? (videoFraction > 0 ? size.width * videoFraction : min(420, size.width * 0.42))
-            let panelWidth = beside ? min(maximumPanel, max(minimumPanel, proposed)) : size.width
+            let savedWidth =
+                videoFraction > 0 ? size.width * videoFraction : min(420, size.width * 0.42)
+            // Both drag phases start from the saved width: the live drag may already be reset
+            // when the gesture ends, and adding it to a dragged width would count it twice.
+            let restingWidth = min(maximumPanel, max(minimumPanel, savedWidth))
+            let panelWidth =
+                beside
+                ? min(maximumPanel, max(minimumPanel, restingWidth + splitDrag)) : size.width
             let heightLimit =
                 beside ? max(200, size.height - 172) : max(200, min(300, size.height * 0.30))
             let videoWidth = min(max(200, panelWidth - 32), heightLimit * 16 / 9)
@@ -156,12 +153,9 @@ struct YouTubePlaybackLayout<Content: View>: View {
                             )
                             .updating($splitDrag) { value, state, transaction in
                                 transaction.animation = nil
-                                state = SplitDrag(
-                                    startWidth: state?.startWidth ?? panelWidth,
-                                    translation: value.translation.width)
+                                state = value.translation.width
                             }.onEnded { value in
-                                let width =
-                                    (splitDrag?.startWidth ?? panelWidth) + value.translation.width
+                                let width = restingWidth + value.translation.width
                                 videoFraction =
                                     min(maximumPanel, max(minimumPanel, width)) / size.width
                             }
@@ -325,6 +319,51 @@ struct YouTubePlaybackPanel: View {
     }
 }
 
+private enum YouTubeIFrameAPI {
+    static var markup: String {
+        #if DEBUG
+            let arguments = ProcessInfo.processInfo.arguments
+            if arguments.contains("--ui-testing"), arguments.contains("--simulated-player") {
+                return "<script>" + simulated + "</script>"
+            }
+        #endif
+        return #"<script src="https://www.youtube.com/iframe_api" "#
+            + #"onerror="CLLYouTubeNetworkFailure()"></script>"#
+    }
+
+    #if DEBUG
+        /// YouTube asks shared CI addresses to sign in, so playback tests use a local clock
+        /// behind the same API. youtube-player.js itself runs unchanged.
+        static let simulated = """
+            window.YT = { Player: class {
+              constructor(_, options) {
+                this.events = options.events;
+                this.time = options.playerVars.start || 0;
+                this.state = -1;
+                setTimeout(() => this.events.onReady({ target: this }), 50);
+              }
+              getPlayerState() { return this.state; }
+              getCurrentTime() {
+                return this.state === 1 ? this.time + (Date.now() - this.since) / 1000 : this.time;
+              }
+              change(state) {
+                this.time = this.getCurrentTime();
+                this.since = Date.now();
+                if (this.state === state) return;
+                this.state = state;
+                setTimeout(() => this.events.onStateChange({ data: state }), 0);
+              }
+              seekTo(time) { this.time = time; this.since = Date.now(); }
+              playVideo() { this.change(1); }
+              pauseVideo() { this.change(2); }
+              loadVideoById(video) { this.seekTo(video.startSeconds); this.change(1); }
+              cueVideoById(video) { this.seekTo(video.startSeconds); this.change(5); }
+            } };
+            window.onYouTubeIframeAPIReady();
+            """
+    #endif
+}
+
 struct YouTubeWebPlayer: UIViewRepresentable {
     let playback: YouTubePlaybackModel
     let isActive: Bool
@@ -357,7 +396,7 @@ struct YouTubeWebPlayer: UIViewRepresentable {
             CLLYouTubePlayer.setActive(\(isActive ? "true" : "false"));
             CLLYouTubePlayer.setMode("\(playback.effectiveMode.rawValue)");
             CLLYouTubePlayer.play(\(playback.request?.json ?? "null"));</script>
-            <script src="https://www.youtube.com/iframe_api" onerror="CLLYouTubeNetworkFailure()"></script>
+            \(YouTubeIFrameAPI.markup)
             </body></html>
             """
         webView.loadHTMLString(html, baseURL: URL(string: origin))

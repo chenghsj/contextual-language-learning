@@ -2,6 +2,16 @@ import UIKit
 import XCTest
 
 final class ReaderLiveTests: XCTestCase {
+    /// Set TEST_RUNNER_LIVE_YOUTUBE=1 to check the real player where YouTube allows it.
+    private let simulatedPlayer =
+        ProcessInfo.processInfo.environment["LIVE_YOUTUBE"] == "1" ? [] : ["--simulated-player"]
+
+    override func setUp() {
+        super.setUp()
+        // A test that stops on a missing element never runs its own `defer` reset.
+        XCUIDevice.shared.orientation = .portrait
+    }
+
     func testFloatingSearchKeyboardKeepsReaderContentFullHeight() throws {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
@@ -18,9 +28,10 @@ final class ReaderLiveTests: XCTestCase {
         let before = reader.frame
         let lowerReview = app.buttons["review-cue-2"]
         XCTAssertTrue(lowerReview.isHittable)
+        // iPadOS chooses where the keyboard floats; the start of the sentence stays clear of it.
+        let sentence = app.staticTexts["source-cue-2"].frame
         let visibleText = CGRect(
-            x: lowerReview.frame.minX, y: lowerReview.frame.minY,
-            width: 60, height: lowerReview.frame.height)
+            x: sentence.minX, y: sentence.minY, width: 80, height: sentence.height)
         let beforeInk = try darkPixels(XCUIScreen.main.screenshot(), in: visibleText, app: app)
         XCTAssertGreaterThan(beforeInk, 50)
         let search = app.searchFields.firstMatch
@@ -99,7 +110,14 @@ final class ReaderLiveTests: XCTestCase {
     private func darkPixels(_ screenshot: XCUIScreenshot, in rect: CGRect, app: XCUIApplication)
         throws -> Int
     {
-        let image = try XCTUnwrap(screenshot.image.cgImage)
+        // A landscape screenshot stores unrotated pixels, so redraw it upright before cropping.
+        let source = screenshot.image
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = source.scale
+        let upright = UIGraphicsImageRenderer(size: source.size, format: format).image { _ in
+            source.draw(at: .zero)
+        }
+        let image = try XCTUnwrap(upright.cgImage)
         let scale = CGFloat(image.width) / app.frame.width
         let crop = try XCTUnwrap(
             image.cropping(to: rect.applying(CGAffineTransform(scaleX: scale, y: scale))))
@@ -208,7 +226,7 @@ final class ReaderLiveTests: XCTestCase {
 
     func testSentenceSpeechControlStaysInlineAndSupportsPauseResume() {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing", "--reset-library"]
+        app.launchArguments = ["--ui-testing", "--reset-library", "--held-speech"]
         app.launch()
         XCTAssertTrue(app.buttons["import-sample"].waitForExistence(timeout: 10))
         app.buttons["import-sample"].tap()
@@ -285,6 +303,9 @@ final class ReaderLiveTests: XCTestCase {
         let review = app.buttons["review-cue-1"]
         if !review.isHittable { app.scrollViews["reader-content-scroll"].swipeUp() }
         review.tap()
+        let saved = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", "已加入本機複習"), object: review)
+        XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 5), .completed)
         app.terminate()
         app.launchArguments = ["--ui-testing", "--playback-open-failure"]
         app.launch()
@@ -368,7 +389,8 @@ final class ReaderLiveTests: XCTestCase {
     func testPlaybackModeMenuKeepsAnchorAndControlsStable() {
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing", "--reset-library", "--youtube-sample"]
+        app.launchArguments =
+            ["--ui-testing", "--reset-library", "--youtube-sample"] + simulatedPlayer
         app.launch()
         XCTAssertTrue(app.buttons["import-sample"].waitForExistence(timeout: 10))
         app.buttons["import-sample"].tap()
@@ -400,6 +422,10 @@ final class ReaderLiveTests: XCTestCase {
         }
         for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
             XCUIDevice.shared.orientation = orientation
+            _ = settledModeFrame()
+            // Short landscape keeps the controls below the fold; scroll before measuring them.
+            if !mode.isHittable { app.scrollViews["video-panel-scroll"].swipeUp() }
+            XCTAssertTrue(mode.isHittable)
             for title in ["播放一次", "重複此片段"] {
                 let before = settledModeFrame()
                 let keepingSelection = (mode.value as? String)?.contains(title) == true
@@ -690,7 +716,8 @@ final class ReaderLiveTests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing", "--reset-library", "--youtube-sample"]
+        app.launchArguments =
+            ["--ui-testing", "--reset-library", "--youtube-sample"] + simulatedPlayer
         app.launch()
         XCTAssertTrue(app.buttons["import-sample"].waitForExistence(timeout: 10))
         app.buttons["import-sample"].tap()
@@ -715,7 +742,8 @@ final class ReaderLiveTests: XCTestCase {
 
     func testSegmentPlaybackModesAndReviewControls() {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing", "--reset-library", "--youtube-sample"]
+        app.launchArguments =
+            ["--ui-testing", "--reset-library", "--youtube-sample"] + simulatedPlayer
         app.launch()
         XCTAssertTrue(app.buttons["import-sample"].waitForExistence(timeout: 10))
         app.buttons["import-sample"].tap()
@@ -1000,13 +1028,17 @@ final class ReaderLiveTests: XCTestCase {
         let firstResizeWidth = video.frame.width
         let reading = app.scrollViews["reader-content-scroll"]
         let readingStart = reading.frame.minX
-        let expectedShift = min(100, reading.frame.width - 320)
+        // In iPhone landscape the reader extends under the side inset, and the screen height
+        // caps the video, so there the divider keeps moving after the video stops growing.
+        let isPhone = UIDevice.current.userInterfaceIdiom == .phone
+        let sideInset = isPhone ? video.frame.minX - 16 : 0
+        let expectedShift = min(100, reading.frame.width - sideInset - 320)
+        let expectedWidth = firstResizeWidth + (isPhone ? 1 : 40)
         let secondStart = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
         secondStart.press(
             forDuration: 0.1, thenDragTo: secondStart.withOffset(CGVector(dx: 100, dy: 0)))
         let expandedAgain = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in video.frame.width > firstResizeWidth + 40 },
-            object: nil)
+            predicate: NSPredicate { _, _ in video.frame.width > expectedWidth }, object: nil)
         XCTAssertEqual(
             XCTWaiter.wait(for: [expandedAgain], timeout: 5), .completed,
             "Visible video must keep growing beyond its previous height cap")
@@ -1121,7 +1153,9 @@ final class ReaderLiveTests: XCTestCase {
         row.tap()
         XCTAssertTrue(app.buttons["video-open-external"].waitForExistence(timeout: 5))
         app.buttons["video-open-external"].tap()
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+        // The reader's own state can stay stale after it leaves the screen; Safari's does not.
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 20))
         app.activate()
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Why were you still home?"].exists)
@@ -1231,14 +1265,9 @@ final class ReaderLiveTests: XCTestCase {
         app.launchArguments = ["--ui-testing", "--reset-library"]
         app.launch()
         app.buttons["import-material"].tap()
-        let cancel = app.buttons["Cancel"].firstMatch
-        if cancel.waitForExistence(timeout: 5) {
-            cancel.tap()
-        } else if app.buttons["取消"].firstMatch.exists {
-            app.buttons["取消"].firstMatch.tap()
-        } else {
-            XCTFail("Files importer did not expose its cancel action")
-        }
+        let cancel = waitForFilesPicker(in: app)
+        cancel.tap()
+        XCTAssertTrue(app.buttons["import-material"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.alerts["無法完成操作"].exists)
     }
 
@@ -1248,6 +1277,7 @@ final class ReaderLiveTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["import-material"].waitForExistence(timeout: 10))
         app.buttons["import-material"].tap()
+        _ = waitForFilesPicker(in: app)
         let browse = app.buttons.matching(
             NSPredicate(format: "label IN %@", ["Browse", "瀏覽"])
         ).firstMatch
@@ -1277,11 +1307,19 @@ final class ReaderLiveTests: XCTestCase {
         let open = app.buttons.matching(
             NSPredicate(format: "label IN %@", ["Open", "打開", "開啟"])
         ).firstMatch
+        let imported = app.staticTexts["範例教材：時間與轉折"].firstMatch
         if open.waitForExistence(timeout: 2) { open.tap() }
-        XCTAssertTrue(
-            app.staticTexts["範例教材：時間與轉折"].firstMatch.waitForExistence(timeout: 15),
-            app.debugDescription)
+        XCTAssertTrue(imported.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertFalse(app.alerts["無法完成操作"].exists)
+    }
+
+    /// The first presentation on a fresh simulator can take well over ten seconds.
+    private func waitForFilesPicker(in app: XCUIApplication) -> XCUIElement {
+        let cancel = app.buttons.matching(
+            NSPredicate(format: "label IN %@", ["Cancel", "取消"])
+        ).firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 45), app.debugDescription)
+        return cancel
     }
 
     private func themeName(_ id: String) -> String {

@@ -165,10 +165,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Each skipped test covers a layout the device does not have, and runs on the other one.
           - device: iPhone 17
             id: iphone
+            other-device-tests: >-
+              testFloatingSearchKeyboardKeepsReaderContentFullHeight
+              testNativeReaderToolbarSurvivesRepeatedSidebarToggles
+              testOpeningMaterialKeepsLibraryRowAndSectionStable
+              testPortraitVideoStacksWithLibrarySidebarCollapsed
+              testSidebarSelectionContrastAndSettingsWidthInBothAppearances
           - device: iPad Pro 11-inch (M5)
             id: ipad
+            other-device-tests: testCompactLibraryReturnsToSingleRowAndResumesReading
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -196,8 +204,16 @@ jobs:
       - name: Run unit and UI tests
         env:
           DESTINATION: platform=iOS Simulator,name=${{ matrix.device }},OS=latest
+          OTHER_DEVICE_TESTS: ${{ matrix.other-device-tests }}
         run: |
           set -o pipefail
+          # On CI simulators iOS cannot resolve a file chosen in the system picker
+          # (NSFileProviderErrorDomain -1005) and gives the app an empty list. Run this test
+          # locally before a release; see apps/ios/README.md.
+          skip=("-skip-testing:ContextualLearningUITests/ReaderLiveTests/testImportsJSONThroughSystemFilesPicker")
+          for test in $OTHER_DEVICE_TESTS; do
+            skip+=("-skip-testing:ContextualLearningUITests/ReaderLiveTests/$test")
+          done
           # UI tests need the on-screen keyboard.
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcodebuild test-without-building \
@@ -208,7 +224,9 @@ jobs:
             -resultBundlePath "$RUNNER_TEMP/ios-tests.xcresult" \
             -parallel-testing-enabled NO \
             -collect-test-diagnostics never \
-            CODE_SIGNING_ALLOWED=NO | xcbeautify --renderer github-actions
+            "${skip[@]}" \
+            CODE_SIGNING_ALLOWED=NO | tee "$RUNNER_TEMP/ios-tests.log" \
+            | xcbeautify --renderer github-actions
       - name: Export screenshots
         if: ${{ !cancelled() }}
         run: |
@@ -216,6 +234,8 @@ jobs:
             xcrun xcresulttool export attachments \
               --path "$RUNNER_TEMP/ios-tests.xcresult" \
               --output-path "$RUNNER_TEMP/ios-screenshots"
+            # Unlike the formatted output, the raw log keeps steps and line numbers.
+            cp "$RUNNER_TEMP/ios-tests.log" "$RUNNER_TEMP/ios-screenshots/"
           fi
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}

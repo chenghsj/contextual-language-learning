@@ -5,7 +5,7 @@ import UIKit
 struct ContextualLearningApp: App {
     @State private var library: LibraryModel
     @State private var cloud: CloudLibraryModel
-    @State private var speech = SpeechService()
+    @State private var speech: SpeechService
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -52,6 +52,13 @@ struct ContextualLearningApp: App {
                 try? Data(contentsOf: sample).write(
                     to: folder.appendingPathComponent("Import-test.json"), options: .atomic)
             }
+        #endif
+        #if DEBUG
+            speech =
+                isUITest && ProcessInfo.processInfo.arguments.contains("--held-speech")
+                ? SpeechService(synthesizer: HeldSpeechSynthesizer()) : SpeechService()
+        #else
+            speech = SpeechService()
         #endif
         let location =
             root
