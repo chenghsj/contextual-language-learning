@@ -101,11 +101,17 @@ export function createHostDispatcher({
         reply({ id: request.id, type: "customDocumentChanged", documentId: request.documentId });
         return;
       }
-      if (request.type === "retryBackup" && (await custom.deps.repository.getJob(request.jobId))) {
+      if (
+        request.type === "retryBackup" &&
+        (await custom.deps.repository.getRecord(request.jobId))
+      ) {
         await customPublication.backup(request.jobId, request.id);
         return;
       }
-      if (request.type === "publishJob" && (await custom.deps.repository.getJob(request.jobId))) {
+      if (
+        request.type === "publishJob" &&
+        (await custom.deps.repository.getRecord(request.jobId))
+      ) {
         const doc = await custom.deps.repository.getDocument(request.jobId);
         if (!doc) throw new Error("Custom document not found");
         await customPublication.localCopy(doc, request.id);
@@ -132,26 +138,34 @@ export function createHostDispatcher({
         return;
       }
       if (request.type === "deleteJobHistory") {
-        for (const id of request.jobIds) {
-          const job = await custom.deps.repository.getJob(id);
-          if (job) {
-            if (["running", "queued"].includes(job.summary.status))
-              throw new Error("Cannot clear an active custom job");
-            await custom.deps.repository.updateJob(id, current => ({
-              ...current,
-              historyHidden: true,
-            }));
+        const standardIds: string[] = [];
+        const customIds: string[] = [];
+        const customFailed: { jobId: string; message: string }[] = [];
+        for (const id of new Set(request.jobIds)) {
+          try {
+            if (!(await custom.deps.repository.getRecord(id))) {
+              standardIds.push(id);
+              continue;
+            }
+            await custom.deps.repository.deleteHistory(id);
+            customIds.push(id);
+          } catch (error) {
+            customFailed.push({
+              jobId: id,
+              message: (error instanceof Error ? error.message : String(error)).slice(0, 1200),
+            });
           }
         }
-        const standardIds: string[] = [];
-        for (const id of request.jobIds)
-          if (!(await custom.deps.repository.getJob(id))) standardIds.push(id);
-        const customIds = request.jobIds.filter(id => !standardIds.includes(id));
         if (!standardIds.length) {
-          reply({ id: request.id, type: "jobHistoryDeleted", deleted: customIds, failed: [] });
+          reply({
+            id: request.id,
+            type: "jobHistoryDeleted",
+            deleted: customIds,
+            failed: customFailed,
+          });
           return;
         }
-        // Handle each kind through its own repository; merge the standard reply with cleared custom ids.
+        // Handle each kind through its own repository; merge the standard reply with custom results.
         await handleLessonRequest(
           { ...request, jobIds: standardIds },
           {
@@ -160,7 +174,11 @@ export function createHostDispatcher({
             reply: message =>
               reply(
                 message.type === "jobHistoryDeleted"
-                  ? { ...message, deleted: [...message.deleted, ...customIds] }
+                  ? {
+                      ...message,
+                      deleted: [...message.deleted, ...customIds],
+                      failed: [...message.failed, ...customFailed],
+                    }
                   : message,
               ),
           },

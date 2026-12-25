@@ -94,7 +94,7 @@ Data stays until you delete it. There is no single action that removes every cop
 | Delete a standard lesson in the extension | The lesson's files in the local library                                      | Its saved task, including the original subtitles; exports, Drive files and favorites            |
 | Clear a standard task from history        | The task, including its subtitles and partial results                        | The lesson, if completed, and a small record with details such as its title and backup settings |
 | Delete custom content                     | The saved document                                                           | Its saved task, including your prompt and source material; exports, Drive files and favorites   |
-| Clear a custom task from history          | Its entry in the list                                                        | The task file itself. Delete it manually from `custom-v1/jobs/`                                 |
+| Clear a custom task from history          | The task, including your prompt, source material and generated results       | A completed document, with its prompt and source; a small record of its ID, status and backup   |
 | Remove a favorite                         | The item from your favorites                                                 | Earlier saved copies, on this computer and in Drive if linked                                   |
 | Disconnect an AI provider                 | This product's saved credential                                              | Authorization and data held by the provider                                                     |
 | Disconnect Google in the extension        | The saved token and account details on this computer                         | Drive files and Google's authorization                                                          |
@@ -103,6 +103,8 @@ Data stays until you delete it. There is no single action that removes every cop
 | Remove a lesson on iPhone or iPad         | The local copy, reading position and review entries                          | The original file and Drive files                                                               |
 | Remove the extension                      | Its browser storage, including drafts                                        | The Host, lessons, credentials and Drive files                                                  |
 | Uninstall the Host                        | The program                                                                  | Lessons, settings and credentials                                                               |
+
+Only ended tasks can be cleared. Earlier versions only hid cleared custom tasks; their files are now removed the next time the extension loads the task list.
 
 To remove what remains:
 
