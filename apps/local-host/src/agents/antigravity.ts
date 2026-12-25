@@ -1,3 +1,4 @@
+import type { DiscoveredModel } from "@contextual/core";
 import { join } from "node:path";
 import type { ModelRuntime, ProviderModelConfig } from "@earendil-works/pi-coding-agent";
 import {
@@ -38,6 +39,11 @@ export function antigravityChatModels(models: ProviderModelConfig[]): ProviderMo
       return model;
     });
 }
+const accountDirectories = new WeakMap<ModelRuntime, DiscoveredModel[]>();
+export function antigravityDirectory(runtime: ModelRuntime) {
+  return accountDirectories.get(runtime) ?? [];
+}
+
 /** Register only the provider, never the package's commands, tools or account manager. */
 export function registerAntigravity(runtime: ModelRuntime, root: string): void {
   const accountDirectory = join(root, "antigravity");
@@ -47,7 +53,11 @@ export function registerAntigravity(runtime: ModelRuntime, root: string): void {
     api: ANTIGRAVITY_API,
     models: antigravityChatModels(getCurrentAntigravityCatalog().models),
     refreshModels: async context =>
-      antigravityChatModels(await refreshAccountAntigravityModels(context)),
+      antigravityChatModels(
+        await refreshAccountAntigravityModels(context, undefined, models => {
+          accountDirectories.set(runtime, models);
+        }),
+      ),
     oauth: {
       name: "Google Antigravity",
       login: loginAntigravity,

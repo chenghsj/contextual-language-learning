@@ -200,6 +200,7 @@ export const HostRequestSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("agentModels"),
+    refresh: z.enum(["if-stale", "force"]).optional(),
     id: z.string().uuid(),
     settings: AgentSettingsSchema,
   }),

@@ -62,6 +62,8 @@ try {
       }
       async function choose(query, label, trigger = model()) {
         await trigger.click();
+        if (label === "GPT Future Search")
+          assert.equal(await page.getByRole("option", { name: label, exact: true }).count(), 0);
         await page.getByRole("combobox", { name: "搜尋模型名稱…" }).fill(query);
         if (query === "GPT Future")
           await settings.screenshot({
@@ -71,9 +73,23 @@ try {
         await page.getByRole("option", { name: label, exact: true }).click();
         await page.getByRole("combobox", { name: "搜尋模型名稱…" }).waitFor({ state: "hidden" });
       }
+      const originalModels = await page.evaluate(() => {
+        const models = window.acceptance.agentModels;
+        window.acceptance.agentModels = [
+          ...models,
+          { id: "gpt-6-astra", label: "GPT-6 Astra" },
+          { id: "gpt-6.2-astra", label: "GPT-6.2 Astra" },
+        ];
+        return models;
+      });
       await openSettings();
       await service("OpenAI");
       assert.equal(await input().count(), 0, "manual ID entry starts collapsed");
+      await choose("GPT-6 Astra", "GPT-6 Astra");
+      await model().click();
+      await page.getByRole("option", { name: "GPT-6.2 Astra", exact: true }).click();
+      await model().click();
+      await page.getByRole("option", { name: "GPT-6 Astra", exact: true }).click();
       await choose("GPT Future", "GPT Future Search");
       await page.waitForFunction(
         async () =>
@@ -113,6 +129,9 @@ try {
           "vendor/future-manual:latest",
       );
       assert.deepEqual((await stored()).customModels.openai, ["gpt-future-search", manual]);
+      await page.evaluate(models => {
+        window.acceptance.agentModels = models;
+      }, originalModels);
       await service("Google Antigravity");
       assert.equal(
         await advanced().getAttribute("aria-expanded"),
@@ -120,6 +139,10 @@ try {
         "changing services resets advanced settings",
       );
       await model().click();
+      assert.equal(
+        await page.getByRole("option", { name: "Gemini Future (High)", exact: true }).count(),
+        0,
+      );
       assert.equal(
         await page.getByRole("option", { name: "GPT Future Search", exact: true }).count(),
         0,
@@ -177,6 +200,15 @@ try {
       await request.getByText("Gemini Future (High)", { exact: true }).waitFor();
       await choose("Fixture", "Fixture model", request);
       await request.getByText("Fixture model", { exact: true }).waitFor();
+      await request.click();
+      const rawModel = page.getByRole("option", { name: "Gemini Future (High)", exact: true });
+      assert.equal(await rawModel.count(), 0);
+      const search = page.getByRole("combobox", { name: "搜尋模型名稱…" });
+      await search.fill("Gemini Future");
+      await rawModel.waitFor();
+      await search.fill("");
+      await rawModel.waitFor({ state: "hidden" });
+      await search.press("Escape");
       await choose("第一個", "第一個可用模型", request);
       await request.getByText("第一個可用模型", { exact: true }).waitFor();
       assert.equal(

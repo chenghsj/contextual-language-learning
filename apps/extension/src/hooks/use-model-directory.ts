@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { isPiProviderId, type DiscoveredModel } from "@contextual/core";
+import { useEffect, useRef, useState } from "react";
+import { isPiProviderId, type DiscoveredModel, type HostMessage } from "@contextual/core";
 import { nativeOnce } from "../native/host-client";
 
 type Directory = {
@@ -8,6 +8,17 @@ type Directory = {
   source: "account" | "directory" | "sdk";
   state: "loading" | "ready" | "error";
 };
+export type ModelDirectory = Omit<Directory, "provider">;
+export const emptyModelDirectory: ModelDirectory = { models: [], source: "sdk", state: "ready" };
+export function directoryFromReply(
+  provider: string,
+  reply: Extract<HostMessage, { type: "agentModels" }>,
+): ModelDirectory | null {
+  if (provider === "antigravity" && reply.accountModels)
+    return { models: reply.accountModels, source: "account", state: "ready" };
+  if (reply.publicDirectory) return { ...reply.publicDirectory, source: "directory" };
+  return null;
+}
 export function useModelDirectory(
   provider: string,
   available: boolean,
@@ -21,7 +32,10 @@ export function useModelDirectory(
     source: "sdk",
     state: "ready",
   });
+  const previousRefresh = useRef(refresh);
   useEffect(() => {
+    const force = previousRefresh.current !== refresh;
+    previousRefresh.current = refresh;
     let live = true;
     if (!available || provider === "local" || !isPiProviderId(provider)) {
       setDirectory({ provider: "", models: [], source: "sdk", state: "ready" });
@@ -37,7 +51,7 @@ export function useModelDirectory(
       id: crypto.randomUUID(),
       type: "discoverModels",
       provider,
-      force: refresh > 0,
+      force,
     })
       .then(reply => {
         if (live)

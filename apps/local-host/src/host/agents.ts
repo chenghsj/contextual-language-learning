@@ -77,7 +77,11 @@ export async function handleAgentRequest(
       reply({ id: request.id, type: "piProviders", providers: await piProviders() });
       return true;
     case "agentModels":
-      reply({ id: request.id, type: "agentModels", ...(await piModels(request.settings)) });
+      reply({
+        id: request.id,
+        type: "agentModels",
+        ...(await piModels(request.settings, undefined, request.refresh, true)),
+      });
       return true;
     case "discoverModels":
       reply({

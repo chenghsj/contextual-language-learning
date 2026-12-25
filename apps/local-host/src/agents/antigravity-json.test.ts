@@ -6,6 +6,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Model, Context } from "@earendil-works/pi-ai";
+import { rejectedRequest } from "./safe-retry";
 const model: Model<any> = {
   id: "gemini-3.7-flash",
   provider: "antigravity",
@@ -61,8 +62,16 @@ test("Gemini JSON mode is opt-in and preserves the selected reasoning configurat
   }
 });
 
-import { streamAntigravity } from "pi-antigravity/src/stream/stream.js";
-import { getCurrentAntigravityRouting } from "pi-antigravity/src/models/models.js";
+import {
+  rememberCapacityRoute,
+  rememberedCapacityRoute,
+  resolveCapacityCandidates,
+  streamAntigravity,
+} from "pi-antigravity/src/stream/stream.js";
+import {
+  getAntigravityRequestModelId,
+  getCurrentAntigravityRouting,
+} from "pi-antigravity/src/models/models.js";
 test("a paid empty JSON response is attempted once and preserves available usage", async () => {
   const root = await mkdtemp(join(tmpdir(), "cll-empty-wire-"));
   const originalFetch = globalThis.fetch;
@@ -175,6 +184,96 @@ test("a transport failure before response headers does not replay generation at 
     assert.equal(posts, 1);
     assert.equal(result.stopReason, "error");
     assert.match(result.errorMessage!, /Synthetic transport failure before response headers/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a cached route with a failed stream is evicted without replaying generation", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cll-cached-route-"));
+  const originalFetch = globalThis.fetch;
+  const credentials = { token: "offline-cached-route-token", projectId: "offline-project" };
+  const id = Object.keys(getCurrentAntigravityRouting()).find(id => id.startsWith("gemini-"))!;
+  const runtimeId = getAntigravityRequestModelId(id, "off");
+  const { routeKey } = resolveCapacityCandidates(
+    credentials,
+    credentials.projectId,
+    runtimeId,
+    "off",
+    true,
+  );
+  const endpoint = "https://cached-route.example.test";
+  rememberCapacityRoute(routeKey, runtimeId, endpoint);
+  const posts: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    if (init?.method === "HEAD") return new Response("", { status: 200 });
+    posts.push(String(url));
+    return new Response('data: {"error":{"code":503,"message":"Synthetic stream error"}}\n\n', {
+      headers: { "Content-Type": "text/event-stream" },
+    });
+  };
+  try {
+    const result = await withAntigravityAccountDirectory(root, () =>
+      streamAntigravity({ ...model, id }, context, {
+        apiKey: JSON.stringify(credentials),
+        jsonOutput: true,
+        signal: AbortSignal.timeout(5000),
+      }).result(),
+    );
+    assert.equal(posts.length, 1);
+    assert.equal(new URL(posts[0]!).origin, endpoint);
+    assert.equal(result.stopReason, "error");
+    assert.match(result.errorMessage!, /^Antigravity response stream failed: .+\(503\)$/);
+    assert.equal(rejectedRequest(result.errorMessage!, false, result.usage.totalTokens), null);
+    assert.equal(rememberedCapacityRoute(routeKey), undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a suspended Antigravity account stops generation on cached and uncached routes", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cll-suspended-route-"));
+  const originalFetch = globalThis.fetch;
+  const credentials = { token: "offline-suspended-token", projectId: "offline-project" };
+  const id = Object.keys(getCurrentAntigravityRouting()).find(id => id.startsWith("gemini-"))!;
+  const runtimeId = getAntigravityRequestModelId(id, "off");
+  const { routeKey } = resolveCapacityCandidates(
+    credentials,
+    credentials.projectId,
+    runtimeId,
+    "off",
+    true,
+  );
+  const cachedEndpoint = "https://suspended-route.example.test";
+  const requests: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    if (init?.method === "HEAD") return new Response("", { status: 200 });
+    requests.push(String(url));
+    return Response.json(
+      { error: { code: 403, details: [{ reason: "TOS_VIOLATION" }] } },
+      { status: 403 },
+    );
+  };
+  try {
+    for (const cached of [false, true]) {
+      if (cached) rememberCapacityRoute(routeKey, runtimeId, cachedEndpoint);
+      requests.length = 0;
+      const result = await withAntigravityAccountDirectory(root, () =>
+        streamAntigravity({ ...model, id }, context, {
+          apiKey: JSON.stringify(credentials),
+          jsonOutput: true,
+          signal: AbortSignal.timeout(5000),
+        }).result(),
+      );
+      assert.equal(requests.length, 1);
+      assert.equal(new URL(requests[0]!).origin === cachedEndpoint, cached);
+      assert.equal(result.stopReason, "error");
+      assert.match(result.errorMessage!, /terms of service violation.*appeal/i);
+      assert.equal(rejectedRequest(result.errorMessage!, false, result.usage.totalTokens), null);
+      assert.equal(rememberedCapacityRoute(routeKey), undefined);
+    }
   } finally {
     globalThis.fetch = originalFetch;
     await rm(root, { recursive: true, force: true });

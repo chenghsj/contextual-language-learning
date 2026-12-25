@@ -1,3 +1,8 @@
+import {
+  directoryFromReply,
+  emptyModelDirectory,
+  type ModelDirectory,
+} from "./hooks/use-model-directory";
 import { rememberCustomModelId } from "./lib/custom-models";
 import { FavoritesLibrary } from "./components/favorites-library";
 import { getFavoritesStore } from "./lib/favorites-store";
@@ -324,6 +329,10 @@ function AppContent() {
   const [modelBusy, setModelBusy] = useState(false);
   const [modelNotice, setModelNotice] = useState("");
   const [modelWarning, setModelWarning] = useState("");
+  const nextModelRefresh = useRef<"if-stale" | "force" | undefined>(undefined);
+  const [sharedDirectory, setSharedDirectory] = useState<ModelDirectory | null>(
+    emptyModelDirectory,
+  );
   const [modelRefreshVersion, setModelRefreshVersion] = useState(0);
   const [installed, setInstalled] = useState<Installed | null>(null);
   const [hostVersion, setHostVersion] = useState<string | null>(null);
@@ -1274,15 +1283,19 @@ function AppContent() {
 
   useEffect(() => {
     if (!hydrated) return;
+    const mode = nextModelRefresh.current;
+    nextModelRefresh.current = undefined;
     if (!hostReady || !agent.provider) {
       setModelBusy(false);
       setModelOptions([]);
+      setSharedDirectory(emptyModelDirectory);
       setModelNotice("");
       setModelWarning("");
       return;
     }
     if (!installed[agent.provider]) {
       setModelOptions([]);
+      setSharedDirectory(emptyModelDirectory);
       setModelNotice(piCopy[uiLocale].empty);
       setModelWarning("");
       return;
@@ -1290,28 +1303,35 @@ function AppContent() {
     let ignore = false;
     let settleTimer: number | undefined;
     const startedAt = performance.now();
-    setModelBusy(true);
-    if (modelCatalogProviderRef.current !== agent.provider) setModelOptions([]);
+    if (mode !== "if-stale") {
+      setModelBusy(true);
+      setModelNotice("");
+      setModelWarning("");
+    }
+    if (modelCatalogProviderRef.current !== agent.provider) {
+      setModelOptions([]);
+      setSharedDirectory(emptyModelDirectory);
+    }
     modelCatalogProviderRef.current = agent.provider;
-    setModelNotice("");
-    setModelWarning("");
     void nativeOnce({
       id: crypto.randomUUID(),
       type: "agentModels",
+      refresh: mode,
       settings: { provider: agent.provider, modelId: "" },
     })
       .then(response => {
         if (ignore) return;
         if (response.type !== "agentModels") throw new Error("Unexpected model catalog response.");
         setModelOptions(response.models);
+        setSharedDirectory(directoryFromReply(agent.provider, response));
         setModelNotice(response.notice ?? "");
         setModelWarning(response.warning ?? "");
       })
       .catch(cause => {
-        if (!ignore) {
-          setModelOptions([]);
-          setModelNotice(cause instanceof Error ? cause.message : t("modelsError"));
-        }
+        if (ignore) return;
+        setModelOptions([]);
+        setSharedDirectory(emptyModelDirectory);
+        setModelNotice(cause instanceof Error ? cause.message : t("modelsError"));
       })
       .finally(() => {
         if (!ignore)
@@ -3226,6 +3246,11 @@ function AppContent() {
                           }
                           providers={agentCatalog}
                           models={modelOptions}
+                          sharedDirectory={
+                            modelCatalogProviderRef.current === agent.provider
+                              ? sharedDirectory
+                              : emptyModelDirectory
+                          }
                           available={hostReady && !generating}
                           busy={modelBusy}
                           notice={modelNotice}
@@ -3241,8 +3266,9 @@ function AppContent() {
                           }
                           thinkingLevel={agent.thinkingLevel}
                           onThinking={thinkingLevel => updateAgent({ ...agent, thinkingLevel })}
-                          onRefresh={() => {
-                            setModelBusy(true);
+                          onRefresh={mode => {
+                            nextModelRefresh.current = mode;
+                            if (mode === "force") setModelBusy(true);
                             setModelRefreshVersion(current => current + 1);
                           }}
                         />

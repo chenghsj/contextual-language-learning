@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { atomicWrite } from "../platform/atomic-file";
+import { access, mkdir, readFile, readdir, rm } from "node:fs/promises";
 import { defaultDocumentsFolder } from "../platform/paths";
 import { basename, dirname, join } from "node:path";
 import {
@@ -58,16 +58,6 @@ async function hasRetiredId(root: string, id: string, kind: "job" | "document"):
     }
   }
   return false;
-}
-
-async function atomicWrite(path: string, content: string): Promise<void> {
-  const tmp = path + "." + randomUUID() + ".tmp";
-  try {
-    await writeFile(tmp, content, { mode: 0o600, flag: "wx" });
-    await rename(tmp, path);
-  } finally {
-    await rm(tmp, { force: true }).catch(() => undefined);
-  }
 }
 
 export class FileJobRepository implements JobRepository {

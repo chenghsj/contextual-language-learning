@@ -185,6 +185,13 @@ export const HostMessageSchema = z.discriminatedUnion("type", [
   }),
   base.extend({
     type: z.literal("agentModels"),
+    accountModels: z.array(DiscoveredModelSchema).max(500).optional(),
+    publicDirectory: z
+      .object({
+        models: z.array(DiscoveredModelSchema).max(500),
+        state: z.enum(["ready", "error"]),
+      })
+      .optional(),
     models: z.array(
       z.object({
         id: z.string(),

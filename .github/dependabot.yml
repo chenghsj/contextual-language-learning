@@ -1,0 +1,24 @@
+# Keep the bundled Pi SDK current so new provider models reach users.
+version: 2
+updates:
+  # Dependabot uses the npm ecosystem for pnpm workspaces.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Taipei
+    # Only the Pi SDK. pi-antigravity has a version-specific patch and is updated by hand.
+    allow:
+      - dependency-name: "@earendil-works/pi-*"
+        dependency-type: direct
+    # The SDK packages are released together and must stay on the same version.
+    groups:
+      pi-sdk:
+        patterns:
+          - "@earendil-works/pi-*"
+    # Wait a few days so a broken or compromised release can be withdrawn first.
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 1

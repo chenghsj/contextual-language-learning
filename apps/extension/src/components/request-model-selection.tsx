@@ -1,5 +1,10 @@
+import {
+  directoryFromReply,
+  emptyModelDirectory,
+  type ModelDirectory,
+} from "../hooks/use-model-directory";
 import { localModelCopy } from "../i18n/local-model";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { AgentInfo, AgentModel, AgentSettings } from "@contextual/core";
 import type { UiLocale } from "../i18n/messages";
 import { nativeOnce } from "../native/host-client";
@@ -29,6 +34,10 @@ export function RequestModelSelection({
   customModels?: string[];
   onCustomModel?: (id: string) => void;
 }) {
+  const nextRefresh = useRef<"if-stale" | "force" | undefined>(undefined);
+  const [sharedDirectory, setSharedDirectory] = useState<ModelDirectory | null>(
+    emptyModelDirectory,
+  );
   const [models, setModels] = useState<AgentModel[]>([]),
     [busy, setBusy] = useState(true),
     [catalogProvider, setCatalogProvider] = useState(""),
@@ -37,24 +46,38 @@ export function RequestModelSelection({
     [refresh, setRefresh] = useState(0);
   useEffect(() => {
     let live = true;
+    const mode = nextRefresh.current;
+    nextRefresh.current = undefined;
     if (!available || !selected.provider) {
       setBusy(false);
+      setSharedDirectory(emptyModelDirectory);
       return;
     }
-    setBusy(true);
-    setNotice("");
-    setWarning("");
-    void nativeOnce({ id: crypto.randomUUID(), type: "agentModels", settings: selected })
+    if (mode !== "if-stale") {
+      setBusy(true);
+      setNotice("");
+      setWarning("");
+    }
+    void nativeOnce({
+      id: crypto.randomUUID(),
+      type: "agentModels",
+      settings: selected,
+      refresh: mode,
+    })
       .then(reply => {
         if (!live) return;
         if (reply.type !== "agentModels") throw new Error("Invalid model catalog");
         setModels(reply.models);
+        setSharedDirectory(directoryFromReply(selected.provider, reply));
         setNotice(reply.notice ?? "");
         setWarning(reply.warning ?? "");
         setCatalogProvider(selected.provider);
       })
       .catch(error => {
-        if (live) setNotice(String(error));
+        if (live) {
+          setNotice(String(error));
+          setSharedDirectory(emptyModelDirectory);
+        }
       })
       .finally(() => {
         if (live) setBusy(false);
@@ -112,6 +135,9 @@ export function RequestModelSelection({
         customModels={customModels}
         providers={providers}
         models={currentModels}
+        sharedDirectory={
+          catalogProvider === selected.provider ? sharedDirectory : emptyModelDirectory
+        }
         available={available}
         busy={busy}
         notice={notice}
@@ -123,8 +149,9 @@ export function RequestModelSelection({
         }}
         thinkingLevel={selected.thinkingLevel}
         onThinking={thinkingLevel => onChange({ ...selected, thinkingLevel })}
-        onRefresh={() => {
-          setBusy(true);
+        onRefresh={mode => {
+          nextRefresh.current = mode;
+          if (mode === "force") setBusy(true);
           setRefresh(value => value + 1);
         }}
       />

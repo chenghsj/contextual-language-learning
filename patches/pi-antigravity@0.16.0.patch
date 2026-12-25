@@ -1,0 +1,209 @@
+diff --git a/src/auth/accounts.ts b/src/auth/accounts.ts
+index dce7c21..89561c6 100644
+--- a/src/auth/accounts.ts
++++ b/src/auth/accounts.ts
+@@ -1,3 +1,4 @@
++import { AsyncLocalStorage } from "node:async_hooks";
+ import { createHash } from "node:crypto";
+ import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+ import { homedir } from "node:os";
+@@ -30,7 +31,16 @@ export type AccountSummary = {
+   lastUsedAt: number;
+ };
+ 
++const accountDirectories = new AsyncLocalStorage<string>();
++
++/** Isolate account lookups per embedding runtime without mutating process.env. */
++export function withAntigravityAccountDirectory<T>(directory: string, action: () => T): T {
++  return accountDirectories.run(directory, action);
++}
++
+ function agentDir(): string {
++  const directory = accountDirectories.getStore();
++  if (directory) return directory;
+   return process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
+ }
+ 
+diff --git a/src/stream/stream.ts b/src/stream/stream.ts
+index f690b63..d98f67d 100644
+--- a/src/stream/stream.ts
++++ b/src/stream/stream.ts
+@@ -1175,6 +1175,9 @@ export function buildRequest(
+   }
+ 
+   const generationConfig: GeminiGenerationConfig = {};
++  if (options.jsonOutput && runtimeModel.startsWith("gemini-")) {
++    generationConfig.responseMimeType = "application/json";
++  }
+   if (options.temperature !== undefined) generationConfig.temperature = options.temperature;
+   const thinking = getThinkingConfig(runtimeModel, options.reasoning ?? "off");
+   if (thinking) generationConfig.thinkingConfig = thinking;
+@@ -1494,13 +1497,6 @@ export function capacityAttemptLimit(): number {
+   return capacityBackoffSchedule().length + 1;
+ }
+ 
+-function capacityBackoffMs(attempt: number): number {
+-  const schedule = capacityBackoffSchedule();
+-  const base = schedule[Math.min(attempt - 1, schedule.length - 1)] ?? 0;
+-  // Jitter keeps sessions sharing one quota pool from retrying in lockstep.
+-  return Math.round(base * (0.9 + Math.random() * 0.2));
+-}
+-
+ /** Capacity refusals that describe load, not a retired model or a quota wall. */
+ export function isCapacityFailure(status: number | undefined, text: string): boolean {
+   if (status === 429) return isGenericResourceExhausted(text);
+@@ -2112,8 +2108,6 @@ export function streamAntigravity(
+       let runtimeModel = initialRuntimeModel;
+       let usedEndpoint: string | undefined;
+ 
+-      const capacityAttempts = capacityAttemptLimit();
+-      let capacityAttempt = 0;
+       let emptyAttempt = 0;
+ 
+       while (true) {
+@@ -2133,11 +2127,9 @@ export function streamAntigravity(
+           allowCapacityCache,
+         ));
+ 
+-        // Single-probe cached capacity route outside normal candidate de-duplication:
+-        // if it fails (transport, non-OK, or body read failure), evict it immediately
+-        // and fall through to the full normal chain so the same runtimeModel can still
+-        // be retried on other endpoints (#146).
+-        if (cachedRoute && capacityAttempt === 0 && emptyAttempt === 0) {
++        // An HTTP rejection can invalidate a cached route and fall back to normal routing.
++        // If the request or response stream fails, generation may already have been billed.
++        if (cachedRoute && emptyAttempt === 0) {
+           runtimeModel = cachedRoute.runtimeModel;
+           setLastResolvedRuntimeModel(runtimeModel);
+           recordStaticRouteDiagnostics(runtimeModel);
+@@ -2151,41 +2143,29 @@ export function streamAntigravity(
+               usedCachedProbe = true;
+             } else {
+               preferredCapacityRoutes.delete(routeKey);
+-              try {
+-                lastText = await probeResponse.text();
+-                if (isTermsSuspension(probeResponse.status, lastText)) response = probeResponse;
+-              } catch {
+-                lastText = "";
++              lastText = await probeResponse.text();
++              if (probeResponse.status !== 404 && !isCapacityFailure(probeResponse.status, lastText)) {
++                response = probeResponse;
+               }
+             }
+           } catch (error) {
+-            if (opts.signal?.aborted) throw error;
+             preferredCapacityRoutes.delete(routeKey);
++            throw error;
+           }
+         }
+ 
+-        if (!response?.ok && !isTermsSuspension(response?.status, lastText)) {
++        if (!response) {
+           for (let candIdx = 0; candIdx < runtimeCandidates.length; candIdx++) {
+             runtimeModel = runtimeCandidates[candIdx]!;
+             setLastResolvedRuntimeModel(runtimeModel);
+             recordStaticRouteDiagnostics(runtimeModel);
+             response = undefined;
+             usedEndpoint = undefined;
+-            let lastEndpointError: Error | undefined;
+             const endpoints = enterpriseTarget ? [enterpriseTarget.host] : endpointCandidates();
+             for (const endpoint of endpoints) {
+               setLastEndpoint(endpoint);
+-              try {
+-                response = await sendRequest(runtimeModel, endpoint);
+-              } catch (error) {
+-                // Caller cancellation is not an endpoint failure — propagate it. A
+-                // transport failure or our own header deadline abort means this
+-                // endpoint may be wedged; ENDPOINT_FALLBACKS exist for that, so
+-                // fall through instead of dying without trying them.
+-                if (opts.signal?.aborted) throw error;
+-                lastEndpointError = error instanceof Error ? error : new Error(String(error));
+-                continue;
+-              }
++              // An interrupted transport can leave a paid request running upstream.
++              response = await sendRequest(runtimeModel, endpoint);
+               setLastStatus(response.status);
+               if (response.ok) {
+                 usedEndpoint = endpoint;
+@@ -2202,11 +2182,6 @@ export function streamAntigravity(
+               if (![403, 404, 429, 500, 502, 503, 504].includes(response.status)) break;
+             }
+ 
+-            // Every endpoint threw before sending headers: rethrow the original
+-            // transport error so its message (which pi classifies for auto-retry)
+-            // survives instead of being masked by the generic failure path below.
+-            if (!response && lastEndpointError !== undefined) throw lastEndpointError;
+-
+             if (response?.ok) break;
+             if (response?.status === 404) {
+               if (candIdx + 1 < runtimeCandidates.length) {
+@@ -2302,22 +2277,11 @@ export function streamAntigravity(
+                 }
+               }
+               emptyAttempt = 0;
+-              capacityAttempt = 0;
+               continue;
+             }
+             throw new Error(friendly);
+           }
+-          // A capacity refusal says nothing about the model yet: the same request
+-          // succeeds once the shared pool drains. Walk the backoff ladder while
+-          // attempts remain instead of surfacing a terminal "unavailable" (#158, #159).
+-          if (
+-            isCapacityFailure(response?.status, lastText) &&
+-            capacityAttempt < capacityAttempts - 1
+-          ) {
+-            capacityAttempt += 1;
+-            await sleepWithAbort(capacityBackoffMs(capacityAttempt), opts.signal);
+-            continue;
+-          }
++          // The embedding host owns the retry budget for explicit refusals.
+           throw new Error(
+             `Antigravity API error (${publicErrorStatus(response?.status, friendly)}, ${formatRequestDiagnostics({ projectId, runtimeModel })}): ${friendly}`,
+           );
+@@ -2339,13 +2303,8 @@ export function streamAntigravity(
+         try {
+           received = await streamResponse(response, stream, output, model);
+         } catch (error) {
+-          if (usedCachedProbe) {
+-            preferredCapacityRoutes.delete(routeKey);
+-            if (!opts.signal?.aborted && output.content.length === 0) {
+-              continue;
+-            }
+-          }
+-          throw error;
++          if (usedCachedProbe) preferredCapacityRoutes.delete(routeKey);
++          throw new Error(`Antigravity response stream failed: ${safeError(error)}`, { cause: error });
+         }
+         if (received) {
+           if (output.stopReason !== "error" && output.stopReason !== "aborted") {
+@@ -2366,7 +2325,7 @@ export function streamAntigravity(
+         if (usedCachedProbe) {
+           preferredCapacityRoutes.delete(routeKey);
+         }
+-        if (emptyAttempt < 2) {
++        if (!opts.jsonOutput && emptyAttempt < 2) {
+           emptyAttempt += 1;
+           await sleepWithAbort(500 * 2 ** (emptyAttempt - 1), opts.signal);
+           continue;
+diff --git a/src/types/types.ts b/src/types/types.ts
+index 5aa1b8a..4c7e2f9 100644
+--- a/src/types/types.ts
++++ b/src/types/types.ts
+@@ -50,6 +50,8 @@ export type AntigravityApi = typeof ANTIGRAVITY_API;
+ export type AntigravityStreamOptions = Omit<SimpleStreamOptions, "toolChoice" | "reasoning"> & {
+   toolChoice?: ToolChoice;
+   reasoning?: ThinkingEffort;
++  /** Embedding host requires a JSON final answer; thoughts never count as output. */
++  jsonOutput?: boolean;
+ };
+ 
+ export type GeminiTextPart = { text: string; thoughtSignature?: string };
+@@ -107,6 +109,7 @@ export type ThinkingWire = {
+ export type GeminiGenerationConfig = {
+   temperature?: number;
+   maxOutputTokens?: number;
++  responseMimeType?: "application/json";
+   thinkingConfig?: ThinkingWire;
+ };
+ 

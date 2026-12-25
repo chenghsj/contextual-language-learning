@@ -7,7 +7,9 @@ export async function selectedPiModel(
   settings: AgentSettings,
   available: readonly Model<Api>[],
   runtime: ModelRuntime,
+  retired?: ReadonlySet<string>,
 ): Promise<Model<Api> | undefined> {
+  if (retired?.has(settings.modelId)) return;
   const known = settings.modelId
     ? available.find(model => model.id === settings.modelId)
     : available[0];

@@ -14,7 +14,7 @@ import { modelAvailabilityCopy } from "../i18n/model-availability";
 import { modelSearchCopy } from "../i18n/custom-model";
 import { selectedCustomModel } from "../lib/custom-models";
 import { ModelIdSettings } from "./model-id-settings";
-import { useModelDirectory } from "../hooks/use-model-directory";
+import { useModelDirectory, type ModelDirectory } from "../hooks/use-model-directory";
 import { searchableModelOptions } from "../lib/model-options";
 
 export function AiModelSelection({
@@ -31,6 +31,7 @@ export function AiModelSelection({
   onProvider,
   onModel,
   onRefresh,
+  sharedDirectory,
   thinkingLevel,
   onThinking,
   request = false,
@@ -50,7 +51,8 @@ export function AiModelSelection({
   warning?: string;
   onProvider: (id: string) => void;
   onModel: (id: string, custom?: boolean) => void;
-  onRefresh: () => void;
+  onRefresh: (mode: "if-stale" | "force") => void;
+  sharedDirectory?: ModelDirectory | null;
   thinkingLevel?: ThinkingLevel;
   onThinking?: (level: ThinkingLevel | undefined) => void;
   request?: boolean;
@@ -68,21 +70,24 @@ export function AiModelSelection({
   const copy = modelSearchCopy[locale];
   const [directoryRefresh, setDirectoryRefresh] = useState(0);
   const credentialMethod = connected.find(item => item.id === provider)?.credentialMethod;
-  const directory = useModelDirectory(
+  const publicDirectory = useModelDirectory(
     provider,
-    available && selected,
+    available && selected && !sharedDirectory,
     directoryRefresh,
     credentialMethod,
   );
+  const directory = sharedDirectory ?? publicDirectory;
   const customIds = [...new Set([...customModels, ...(customModel && modelId ? [modelId] : [])])];
-  const choices = searchableModelOptions(models, directory.models, customIds);
+  const choices = searchableModelOptions(models, directory.models, customIds, provider).filter(
+    model => (model.id === modelId ? !!currentModel : !model.disabled),
+  );
   function chooseModel(value: string) {
     const known = models.find(model => model.id === value);
     onModel(value, !!value && (!known || !!known.custom));
   }
   function refreshModels() {
     setDirectoryRefresh(value => value + 1);
-    onRefresh();
+    onRefresh("force");
   }
   const levels = currentModel?.thinkingLevels ?? [];
   const missing = !!modelId && !currentModel;
@@ -154,15 +159,26 @@ export function AiModelSelection({
             ariaLabel={ui.model}
             value={modelId}
             disabled={!available || busy || !choices.length}
+            onOpen={provider === "local" ? undefined : () => onRefresh("if-stale")}
             onValueChange={chooseModel}
             copy={{ search: copy.search, empty: copy.empty, placeholder: ui.choose }}
             options={[
-              { value: "", label: ui.automatic, disabled: !usable.length },
+              {
+                value: "",
+                label: ui.automatic,
+                disabled: !usable.length,
+                description:
+                  (provider === "openai" || provider === "openai-codex") &&
+                  usable[0]?.id !== choices[0]?.id
+                    ? usable[0]?.label
+                    : undefined,
+              },
               ...(missing && !choices.some(model => model.id === modelId)
                 ? [
                     {
                       value: modelId,
-                      label: warning ? modelId : `${modelId} · ${availabilityCopy.unavailable}`,
+                      label:
+                        busy || warning ? modelId : `${modelId} · ${availabilityCopy.unavailable}`,
                       disabled: true,
                     },
                   ]
@@ -175,6 +191,7 @@ export function AiModelSelection({
                 keywords: [item.id],
                 disabled: item.disabled,
                 description: item.custom ? copy.unverified : undefined,
+                searchOnly: item.searchOnly && item.id !== modelId,
               })),
             ]}
           />
