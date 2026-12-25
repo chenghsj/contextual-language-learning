@@ -9,8 +9,8 @@
   },
   "dependencies": {
     "@contextual/core": "workspace:*",
-    "@earendil-works/pi-ai": "1.7.0",
-    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@earendil-works/pi-ai": "1.11.0",
+    "@earendil-works/pi-coding-agent": "1.11.0",
     "pi-antigravity": "0.16.0",
     "proper-lockfile": "4.1.2",
     "zod": "^3.24.0"
