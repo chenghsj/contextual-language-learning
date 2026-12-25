@@ -14,6 +14,8 @@ Notable user-facing changes to AI-powered Contextual Language Learning are recor
 - Edit subtitles before creating a lesson, correct subtitle timing on YouTube videos, and keep a separate draft for each video and language. Subtitles now load automatically when the side panel is open on a supported video.
 - Queue several tasks, read finished scenes while a sufficiently large model is still creating the rest of a lesson, and delete local lessons from the library.
 - Connect AI providers with an account or API key through the bundled Pi SDK, or use a compatible local or custom model server. This replaces the earlier CLI agents and their account Profiles.
+- Update model lists when you open the model menu, at most every few hours unless you refresh manually, and keep the last list for offline use. Models the public directory marks as retired can no longer be selected or used, including saved and manually entered IDs. This now also contacts `pi.dev`; see `PRIVACY.md`.
+- Shorten the OpenAI model menu to the newest general models. Older, specialized and manually added models appear when you search.
 - Store AI credentials in macOS Keychain, Windows DPAPI or Linux Secret Service instead of a plaintext file. Existing credentials are moved on first use. Linux needs `secret-tool` and an unlocked keyring.
 - Add graphical setup packages that install, update and remove the local service on macOS, Windows and Linux.
 - Use a new lesson format. Lessons saved by earlier development versions stay on disk in their original folders but do not appear in the library.

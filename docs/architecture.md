@@ -183,9 +183,13 @@ Viewer 阻擋 raw HTML、可執行連結與遠端圖片。重新生成建立新�
 
 **影片平台。** [`VideoAdapter`](../apps/extension/src/video/types.ts) 用可選方法宣告字幕、狀態、seek、loop、倍速及 timestamp link 等能力，YouTube／Netflix 各自實作；匯入來源仍可閱讀。Content script 與 MAIN world bridge 接通頁面播放器。新增平台還需個別檢查 manifest 權限，註冊 adapter 本身不授予網站存取權。Netflix 字幕文件由 worker 驗證 sender／watch ID 後從 allowlist 網域抓取；內部播放器 API 仍屬實驗整合。
 
-**AI provider。** core 的 `pi-providers.ts` 是共享 registry，Host 的 `provider-registry.ts` 設定 adapter。當前固定 Pi SDK **1.5.2**、`pi-antigravity` **0.14.0**，相容 patch 隨 lockfile 納入建置。ModelRuntime 依產品認證目錄共用；每次呼叫建立獨立記憶體 Session，禁用 tools 及全域／專案 skills、prompts、AGENTS、extensions 探索。登入輸入只暫存並轉交 Host，登入 UI 以 operation／prompt ID 拒絕過期事件。
+**AI provider。** core 的 `pi-providers.ts` 是共享 registry，Host 的 `provider-registry.ts` 設定 adapter。當前固定 Pi SDK **1.7.0**、`pi-antigravity` **0.16.0**，相容 patch 隨 lockfile 納入建置。ModelRuntime 依產品認證目錄共用；每次呼叫建立獨立記憶體 Session，禁用 tools 及全域／專案 skills、prompts、AGENTS、extensions 探索。登入輸入只暫存並轉交 Host，登入 UI 以 operation／prompt ID 拒絕過期事件。
 
-模型清單採 SDK authentication／provider filter 及適用的動態 catalog；`getAvailable()` 不普遍等於帳號 entitlement、剩餘額度或生成成功保證。初始輸入估算不執行 inference；API 參考價格不等於實際帳單，未知用量保持未知。斷開 AI 服務刪除產品憑證，不等於在 provider 撤銷授權。
+模型清單採 SDK authentication／provider filter，再套用較新的 catalog 快照。[`model-store.ts`](../apps/local-host/src/agents/model-store.ts) 把各 provider 的清單存在 `pi/model-catalogs/`；Antigravity、OpenRouter 與 Radius 的檔名另含帳號識別資料的雜湊，避免不同帳號共用清單。[`public-model-catalog.ts`](../apps/local-host/src/agents/public-model-catalog.ts) 快取 `models.dev` 公開目錄，其中標示停用的模型不能選取或用於生成，已存及手動輸入的 ID 也一樣；以 ChatGPT 帳號登入的 `openai` 不套用這份 API 目錄。
+
+`agentModels` 的 `refresh` 省略時，只有動態 provider 會更新 SDK catalog；`if-stale` 在開啟模型選單時送出，由 SDK 判斷快照是否過期；`force` 是手動重新整理。更新失敗時保留快取並回傳警告。回覆可附 `publicDirectory` 或 `accountModels`，Extension 不必另發 `discoverModels`；舊 Host 沒有這些欄位時沿用原查詢。這些都是選填欄位，protocol 版本不變。
+
+`getAvailable()` 不普遍等於帳號 entitlement、剩餘額度或生成成功保證。初始輸入估算不執行 inference；API 參考價格不等於實際帳單，未知用量保持未知。斷開 AI 服務刪除產品憑證，不等於在 provider 撤銷授權。
 
 Antigravity 只接入 OAuth、聊天模型與 transport，不載入上游工具／帳號管理擴充。額外帳號查找限制在產品的 `pi/antigravity/`，以非同步目錄作用域隔離；更新套件需重新檢查 patch、型別與 standalone bundle。
 

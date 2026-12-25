@@ -8,6 +8,9 @@ import {
 } from "pi-antigravity/src/client/index.js";
 import {
   ANTIGRAVITY_PERSIST_KEY,
+  ANTIGRAVITY_MODELS,
+  ANTIGRAVITY_ROUTING,
+  restoreDynamicModelEnums,
   applyAntigravityCatalog,
   buildAntigravityCatalog,
   getCatalogRefreshIntervalMs,
@@ -43,6 +46,12 @@ export async function discoverAccountAntigravityModels(
   signal.throwIfAborted();
   const raw = available.data.models;
   if (!raw) throw new Error("Antigravity model availability could not be confirmed.");
+  return discoveredAccountModels(raw);
+}
+
+function discoveredAccountModels(
+  raw: Parameters<typeof buildAntigravityCatalog>[0],
+): DiscoveredModel[] {
   // Public IDs group effort variants. Keep the exact request ID for manual use,
   // and expose the family ID only to hide variants already present in the picker.
   const catalog = accountAntigravityCatalog(raw);
@@ -78,6 +87,7 @@ export async function discoverAccountAntigravityModels(
 export async function refreshAccountAntigravityModels(
   context: RefreshModelsContext,
   fetchCatalog = fetchAvailableModelsCatalog,
+  onDirectory?: (models: DiscoveredModel[]) => void,
 ) {
   const checkedAt = hydrateAntigravityCatalog(context.stored);
   // The upstream hydrator rejects empty catalogs; a confirmed empty account
@@ -87,6 +97,7 @@ export async function refreshAccountAntigravityModels(
     | {
         catalog?: { models?: unknown[]; routing?: Record<string, unknown> };
         checkedAt?: number;
+        directory?: DiscoveredModel[];
       }
     | undefined;
   if (
@@ -96,8 +107,16 @@ export async function refreshAccountAntigravityModels(
     typeof saved.checkedAt === "number"
   )
     applyAntigravityCatalog({ models: [], routing: {} });
+  if (!context.allowNetwork) {
+    if (!saved) {
+      // The upstream routing table is process-wide. Drop the previous account on a cache miss.
+      applyAntigravityCatalog({ models: ANTIGRAVITY_MODELS, routing: ANTIGRAVITY_ROUTING });
+      restoreDynamicModelEnums({});
+    }
+    onDirectory?.(saved?.directory ?? []);
+    return getCurrentAntigravityCatalog().models;
+  }
   const current = getCurrentAntigravityCatalog();
-  if (!context.allowNetwork) return current.models;
   context.signal.throwIfAborted();
   const credential = context.credential;
   const apiKey =
@@ -124,6 +143,7 @@ export async function refreshAccountAntigravityModels(
     current,
     available.data.agentModelSorts,
   );
+  const directory = discoveredAccountModels(available.data.models);
   const persist = {
     models: next.models.map(model => ({
       ...model,
@@ -133,13 +153,17 @@ export async function refreshAccountAntigravityModels(
     })),
     [ANTIGRAVITY_PERSIST_KEY]: {
       catalog: next,
+      directory,
       checkedAt: Date.now(),
       modelEnums: snapshotDynamicModelEnums(),
     },
   } satisfies ModelsStoreEntry & Record<typeof ANTIGRAVITY_PERSIST_KEY, unknown>;
   const published = await context.publish({
     persist,
-    update: () => applyAntigravityCatalog(next),
+    update: () => {
+      applyAntigravityCatalog(next);
+      onDirectory?.(directory);
+    },
   });
   return published ? next.models : getCurrentAntigravityCatalog().models;
 }

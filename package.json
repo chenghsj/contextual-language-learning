@@ -31,7 +31,7 @@
   },
   "pnpm": {
     "patchedDependencies": {
-      "pi-antigravity@0.14.0": "patches/pi-antigravity@0.14.0.patch"
+      "pi-antigravity@0.16.0": "patches/pi-antigravity@0.16.0.patch"
     }
   }
 }

@@ -140,7 +140,7 @@ const conditions = {
     .digest("hex"),
   transportPatchHash: createHash("sha256")
     .update(
-      await readFile(new URL("../../../patches/pi-antigravity@0.14.0.patch", import.meta.url)),
+      await readFile(new URL("../../../patches/pi-antigravity@0.16.0.patch", import.meta.url)),
     )
     .digest("hex"),
   selectedCases: runnableCases.map(c => `${c.language}-${c.name}-automatic`),

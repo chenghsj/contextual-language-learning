@@ -20,6 +20,7 @@ export function SearchableSelectField({
   ariaLabel,
   value,
   onValueChange,
+  onOpen,
   options,
   copy,
   disabled,
@@ -29,12 +30,17 @@ export function SearchableSelectField({
   ariaLabel: string;
   value: string;
   onValueChange: (value: string) => void;
-  options: readonly (SearchableOption & { description?: string; disabled?: boolean })[];
+  onOpen?: () => void;
+  options: readonly (SearchableOption & {
+    description?: string;
+    disabled?: boolean;
+  })[];
   copy: { search: string; empty: string; placeholder?: string };
   disabled?: boolean;
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const descriptionId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const [portalContainer, setPortalContainer] = useState<HTMLElement | null>(null);
@@ -45,8 +51,11 @@ export function SearchableSelectField({
       open={open && !disabled}
       onOpenChange={next => {
         // Keep the popup inside its dialog's scroll-lock boundary.
-        if (next)
+        if (next) {
+          setQuery("");
+          onOpen?.();
           setPortalContainer(trigger.current?.closest<HTMLElement>('[role="dialog"]') ?? null);
+        }
         setOpen(next);
       }}
     >
@@ -71,19 +80,17 @@ export function SearchableSelectField({
         collisionPadding={8}
         className="w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-16px)] p-0"
       >
-        <Command
-          filter={(optionValue, search, keywords) =>
-            filterSearchableOptions(
-              [{ value: optionValue, label: keywords?.[0] ?? optionValue, keywords }],
-              search,
-            ).length
-          }
-        >
-          <CommandInput placeholder={copy.search} aria-label={copy.search} />
+        <Command shouldFilter={false}>
+          <CommandInput
+            value={query}
+            onValueChange={setQuery}
+            placeholder={copy.search}
+            aria-label={copy.search}
+          />
           <CommandList className="max-h-[min(300px,calc(var(--radix-popover-content-available-height)-48px))]">
             <CommandEmpty>{copy.empty}</CommandEmpty>
             <CommandGroup>
-              {options.map(option => (
+              {filterSearchableOptions(options, query).map(option => (
                 <CommandItem
                   key={option.value}
                   value={encodeSelectValue(option.value)}
@@ -92,7 +99,6 @@ export function SearchableSelectField({
                     option.description ? `${descriptionId}-${option.value}` : undefined
                   }
                   disabled={option.disabled}
-                  keywords={[option.label, ...(option.keywords ?? [])]}
                   className="min-h-11"
                   onSelect={() => {
                     onValueChange(option.value);

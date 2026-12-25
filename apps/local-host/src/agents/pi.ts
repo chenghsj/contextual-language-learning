@@ -11,12 +11,14 @@ import {
   type ResourceLoader,
 } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { getBuiltinModelDataGeneratedAt } from "@earendil-works/pi-ai/providers/all";
 import type { AuthInteraction } from "@earendil-works/pi-ai";
 import {
   PI_PROVIDER_IDS,
   piProviderDefinition,
   isPiProviderId,
   modelCatalogSource,
+  type AgentModel,
   type AgentSettings,
   type ExecutionCall,
   type GenerationActivity,
@@ -28,7 +30,9 @@ import { billingKind } from "./billing";
 import { effectiveThinkingLevel } from "./thinking";
 import { selectedPiModel } from "./custom-model";
 import { discoverAccountAntigravityModels } from "./antigravity-catalog";
-import { publicModelCatalog } from "./public-model-catalog";
+import { createModelStore } from "./model-store";
+import { antigravityDirectory } from "./antigravity";
+import { createPublicModelCatalog } from "./public-model-catalog";
 import { parseAgentJson } from "./json";
 import {
   localModelSnapshot,
@@ -40,7 +44,7 @@ import {
 } from "./local-model";
 import type { LocalModelInput } from "@contextual/core";
 import { createSecureCredentialStore } from "./credentials";
-import type { CredentialStore } from "@earendil-works/pi-ai";
+import type { CredentialStore, ModelsStore } from "@earendil-works/pi-ai";
 
 export const piRoot = () => join(appConfigRoot(), "pi");
 export function runtimeCache<T>(create: (root: string) => Promise<T>) {
@@ -59,12 +63,25 @@ export function runtimeCache<T>(create: (root: string) => Promise<T>) {
   };
   return Object.assign(get, { clear: (root: string) => pending.delete(resolve(root)) });
 }
+const catalogs = new WeakMap<
+  ModelRuntime,
+  { store: ModelsStore; directory: ReturnType<typeof createPublicModelCatalog> }
+>();
+const standaloneDirectory = createPublicModelCatalog();
 async function newPiRuntime(root: string, credentials: CredentialStore): Promise<ModelRuntime> {
+  const store = createModelStore(root, credentials);
   const runtime = await ModelRuntime.create({
     credentials,
     modelsPath: null,
-    modelsStorePath: join(root, "models-cache.json"),
+    modelsStore: store,
     refreshOnCreate: false,
+  });
+  catalogs.set(runtime, {
+    store,
+    directory: createPublicModelCatalog(
+      undefined,
+      join(root, "model-catalogs", "public-directory.json"),
+    ),
   });
   configurePiProviders(runtime, root);
   // Invalid local settings must not prevent other providers from connecting.
@@ -187,7 +204,7 @@ export async function loginPi(
   const runtime = await createPiRuntime();
   const deviceId = method === "oauth" ? await piDeviceId() : undefined;
   await runtime.login(provider, method, interaction, { getDeviceId: () => deviceId ?? "" });
-  await runtime.refresh({ allowNetwork: false });
+  sharedRuntime.clear(piRoot());
 }
 export async function logoutPi(provider: string): Promise<void> {
   assertPiProvider(provider);
@@ -199,7 +216,7 @@ export async function logoutPi(provider: string): Promise<void> {
   }
   const runtime = await createPiRuntime();
   await runtime.logout(provider);
-  await runtime.refresh({ allowNetwork: false });
+  sharedRuntime.clear(piRoot());
 }
 export async function discoverPiModels(
   provider: string,
@@ -222,49 +239,145 @@ export async function discoverPiModels(
     };
   }
   if (!modelCatalogSource(provider)?.directoryId) return { models: [], source: "sdk" as const };
-  return { models: await publicModelCatalog(provider, force), source: "directory" as const };
+  const directory = catalogs.get(runtime)?.directory ?? standaloneDirectory;
+  return { models: await directory(provider, force), source: "directory" as const };
 }
-export async function piModels(settings: AgentSettings, inputRuntime?: ModelRuntime) {
+
+function publicDirectoryFor(runtime: ModelRuntime, provider: string) {
+  const directory = catalogs.get(runtime)?.directory;
+  if (!directory) return;
+  if (
+    !modelCatalogSource(provider)?.directoryId ||
+    (provider === "openai" && runtime.isUsingSubscription(provider))
+  )
+    return;
+  return directory;
+}
+
+async function currentPiModels(runtime: ModelRuntime, provider: string, signal?: AbortSignal) {
+  const candidates = await runtime.getAvailable(provider, { signal });
+  const cached = await publicDirectoryFor(runtime, provider)?.cached(provider);
+  const retired = cached?.retired ?? new Set<string>();
+  const definition = piProviderDefinition(provider);
+  // Pi overlays newer full provider snapshots on its bundled list. Only the newer
+  // snapshot knows which bundled IDs have since disappeared. Personalized and
+  // dynamic providers already select candidates through their own account routes.
+  const overlay =
+    definition?.adapter === "builtin" &&
+    definition.modelCatalog === "static" &&
+    provider !== "openrouter";
+  const snapshot = overlay
+    ? await catalogs.get(runtime)?.store.read(provider, { signal })
+    : undefined;
+  const freshIds =
+    snapshot?.lastModified && snapshot.lastModified > (getBuiltinModelDataGeneratedAt() ?? 0)
+      ? new Set(
+          snapshot.models
+            .filter(m => m.provider === provider && (!m.type || m.type === "chat"))
+            .map(m => m.id),
+        )
+      : undefined;
+  const omitted = new Set(
+    candidates.filter(model => freshIds && !freshIds.has(model.id)).map(model => model.id),
+  );
+  const models = candidates.filter(model => !retired.has(model.id) && !omitted.has(model.id));
+  return { models, retired, omitted };
+}
+type CatalogRefresh = "if-stale" | "force";
+type ModelRefresh = ReturnType<ModelRuntime["refresh"]>;
+const refreshes = new WeakMap<
+  ModelRuntime,
+  Map<string, { force: boolean; result: ModelRefresh }>
+>();
+function refreshPiCatalog(runtime: ModelRuntime, provider: string, force: boolean): ModelRefresh {
+  let active = refreshes.get(runtime);
+  if (!active) {
+    active = new Map();
+    refreshes.set(runtime, active);
+  }
+  const previous = active.get(provider);
+  if (previous && (!force || previous.force)) return previous.result;
+  const refresh = () => runtime.refresh({ providers: [provider], allowNetwork: true, force });
+  const result = (previous ? previous.result.then(refresh, refresh) : refresh()).finally(() => {
+    if (active.get(provider)?.result === result) active.delete(provider);
+  });
+  active.set(provider, { force, result });
+  return result;
+}
+
+export async function piModels(
+  settings: AgentSettings,
+  inputRuntime?: ModelRuntime,
+  refresh?: CatalogRefresh,
+  includeDirectory = false,
+) {
   assertPiProvider(settings.provider);
   const runtime = inputRuntime ?? (await createPiRuntime());
+  // Disconnected providers have nothing to choose, so they need no directory or denials.
+  const catalog = publicDirectoryFor(runtime, settings.provider);
+  const connected =
+    !!catalog &&
+    (await runtime.listCredentials()).some(
+      credential => credential.providerId === settings.provider,
+    );
+  const directory = includeDirectory && connected ? catalog : undefined;
+  const publicLookup = directory?.(settings.provider, refresh === "force").then(
+    models => ({ models, state: "ready" as const }),
+    async () => ({
+      models: (await directory.cached(settings.provider)).models,
+      state: "error" as const,
+    }),
+  );
   let refreshError: unknown;
   let refreshed = false;
-  if (piProviderDefinition(settings.provider)?.modelCatalog === "dynamic") {
+  if (
+    settings.provider !== "local" &&
+    (refresh || piProviderDefinition(settings.provider)?.modelCatalog === "dynamic")
+  ) {
     try {
-      const result = await runtime.refresh({
-        providers: [settings.provider],
-        force: true,
-        allowNetwork: true,
-      });
+      const result = await refreshPiCatalog(runtime, settings.provider, refresh === "force");
       refreshError = result.errors.get(settings.provider);
       refreshed = !result.aborted && !refreshError;
     } catch (error) {
       refreshError = error;
     }
   }
-  // SDK authentication/provider filters define the candidates. A missing catalog
-  // entry or a different client's supported models cannot prove inference denial.
-  const models = await runtime.getAvailable(settings.provider);
+  const publicDirectory = await publicLookup;
+  const { models, retired, omitted } = await currentPiModels(runtime, settings.provider);
   const selected = settings.customModel
-    ? await selectedPiModel(settings, models, runtime)
+    ? await selectedPiModel(settings, models, runtime, retired)
     : undefined;
   const listed =
     selected && !models.some(model => model.id === selected.id) ? [...models, selected] : models;
   if (refreshError && !listed.length) throw refreshError;
+  const choices: AgentModel[] = listed.map(model => ({
+    id: model.id,
+    label: model.name,
+    thinkingLevels: getSupportedThinkingLevels(model),
+    ...(!models.includes(model) ? { custom: true } : {}),
+    ...(settings.provider === "antigravity"
+      ? {
+          availability:
+            refreshed && models.includes(model) ? ("listed" as const) : ("unknown" as const),
+        }
+      : {}),
+  }));
+  // Keep explicit denials so saved and manual IDs cannot reintroduce retired choices.
+  if (connected) for (const id of retired) choices.push({ id, label: id, disabled: true });
   return {
-    models: listed.map(model => ({
-      id: model.id,
-      label: model.name,
-      thinkingLevels: getSupportedThinkingLevels(model),
-      ...(!models.includes(model) ? { custom: true } : {}),
-      ...(settings.provider === "antigravity"
-        ? {
-            availability:
-              refreshed && models.includes(model) ? ("listed" as const) : ("unknown" as const),
-          }
-        : {}),
-    })),
+    models: choices,
+    ...(publicDirectory
+      ? {
+          publicDirectory: {
+            ...publicDirectory,
+            models: publicDirectory.models.filter(model => !omitted.has(model.id)),
+          },
+        }
+      : {}),
     source: "sdk" as const,
+    ...(settings.provider === "antigravity"
+      ? { accountModels: antigravityDirectory(runtime) }
+      : {}),
     ...(refreshError ? { warning: String(refreshError) } : {}),
   };
 }
@@ -272,9 +385,9 @@ export async function resolvePiModel(settings: AgentSettings, inputRuntime?: Mod
   assertPiProvider(settings.provider);
   const runtime = inputRuntime ?? (await createPiRuntime());
   if (piProviderDefinition(settings.provider)?.modelCatalog === "dynamic")
-    await piModels(settings, runtime);
-  const available = await runtime.getAvailable(settings.provider);
-  const model = await selectedPiModel(settings, available, runtime);
+    await piModels(settings, runtime, "force");
+  const { models: available, retired } = await currentPiModels(runtime, settings.provider);
+  const model = await selectedPiModel(settings, available, runtime, retired);
   if (!model)
     throw new Error("The selected model is unavailable. Refresh the provider and choose a model.");
   if (settings.thinkingLevel && !getSupportedThinkingLevels(model).includes(settings.thinkingLevel))
@@ -359,8 +472,8 @@ async function generatePiTextAttempt(
   if (!(await runtime.listCredentials()).some(c => c.providerId === settings.provider)) {
     throw new Error("Connect this AI provider in settings before generating.");
   }
-  const available = await runtime.getAvailable(settings.provider, { signal });
-  const model = await selectedPiModel(settings, available, runtime);
+  const { models: available, retired } = await currentPiModels(runtime, settings.provider, signal);
+  const model = await selectedPiModel(settings, available, runtime, retired);
   if (!model)
     throw new Error("The selected model is unavailable. Refresh the provider and choose a model.");
   if (settings.thinkingLevel && !getSupportedThinkingLevels(model).includes(settings.thinkingLevel))

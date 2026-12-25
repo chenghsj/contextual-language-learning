@@ -11,6 +11,7 @@ test("request readiness follows the current catalog and reasoning, retaining con
     url: "https://example.test",
     pretendToBeVisual: true,
   });
+  const catalogRequests: { type: string; refresh?: string; provider?: string }[] = [];
   const replies: ((failed?: boolean, warning?: string) => void)[] = [];
   const originals = new Map<string, PropertyDescriptor | undefined>();
   const globals = {
@@ -39,7 +40,13 @@ test("request readiness follows the current catalog and reasoning, retaining con
             },
             onDisconnect: { addListener() {} },
             disconnect() {},
-            postMessage: (request: { id: string; type: string }) => {
+            postMessage: (request: {
+              id: string;
+              type: string;
+              refresh?: string;
+              provider?: string;
+            }) => {
+              catalogRequests.push(request);
               if (request.type === "discoverModels") {
                 queueMicrotask(() =>
                   receive({ id: request.id, type: "discoveredModels", models: [], source: "sdk" }),
@@ -64,6 +71,14 @@ test("request readiness follows the current catalog and reasoning, retaining con
                           { id: "other", label: "Other model", thinkingLevels: ["low"] },
                         ],
                         source: "sdk",
+                        ...(selected.provider === "antigravity"
+                          ? { accountModels: [{ id: "raw", label: "Raw account model" }] }
+                          : {
+                              publicDirectory: {
+                                models: [{ id: "denied", label: "Directory copy" }],
+                                state: "ready",
+                              },
+                            }),
                         ...(warning ? { warning } : {}),
                       },
                 ),
@@ -92,7 +107,7 @@ test("request readiness follows the current catalog and reasoning, retaining con
       <RequestModelSelection
         locale="zh-TW"
         selected={selected}
-        providers={[{ id: "openai", label: "OpenAI", installed }]}
+        providers={[{ id: selected.provider, label: selected.provider, installed }]}
         available={available}
         onChange={() => {}}
         onReady={onReady}
@@ -103,9 +118,22 @@ test("request readiness follows the current catalog and reasoning, retaining con
   try {
     await act(async () => render());
     assert.equal(ready, false, "an unloaded catalog cannot enable creation");
+    assert.doesNotMatch(container.querySelector("#request-model")!.textContent!, /不可用/);
     await act(async () => replies.shift()!());
     assert.equal(ready, true);
+    const picker = container.querySelector<HTMLButtonElement>("#request-model")!;
+    await act(async () => picker.click());
+    assert.equal(catalogRequests.filter(r => r.type === "discoverModels").length, 0);
+    assert.equal(
+      dom.window.document.querySelector('[role="option"][aria-label*="Denied model"]'),
+      null,
+    );
+    assert.equal(catalogRequests.filter(r => r.type === "agentModels").at(-1)?.refresh, "if-stale");
+    assert.equal(picker.disabled, false, "background refresh leaves cached options interactive");
+    await act(async () => replies.shift()!());
+    await act(async () => picker.click());
     await act(async () => refresh().click());
+    assert.equal(catalogRequests.filter(r => r.type === "agentModels").at(-1)?.refresh, "force");
     await act(async () => replies.shift()!(false, "Synthetic refresh HTTP 503"));
     assert.equal(ready, true, "refresh warning does not prevent creation with SDK candidates");
     assert.equal(container.querySelector<HTMLButtonElement>("#request-model")!.disabled, false);
@@ -140,6 +168,20 @@ test("request readiness follows the current catalog and reasoning, retaining con
     selected = { ...selected, modelId: "", thinkingLevel: "low" };
     await act(async () => render());
     assert.equal(ready, true, "automatic selection validates the first available model");
+    catalogRequests.length = 0;
+    selected = { provider: "antigravity", modelId: "raw", customModel: true };
+    await act(async () => render());
+    await act(async () => replies.shift()!());
+    await act(async () => refresh().click());
+    await act(async () => replies.shift()!());
+    assert.deepEqual(
+      catalogRequests.map(r => [r.type, r.refresh]),
+      [
+        ["agentModels", undefined],
+        ["agentModels", "force"],
+      ],
+      "both Antigravity lists use the agentModels reply",
+    );
     installed = false;
     await act(async () => render());
     assert.equal(ready, false, "disconnecting the service invalidates readiness");

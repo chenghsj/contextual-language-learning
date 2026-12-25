@@ -1,3 +1,6 @@
+import { mkdtemp, rm, utimes } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createPublicModelCatalog } from "./public-model-catalog";
@@ -87,4 +90,28 @@ test("invalid directory responses fail instead of inventing selectable models", 
 test("ChatGPT subscription authentication does not borrow the OpenAI API catalog", async () => {
   const runtime = { checkAuth: async () => ({ type: "oauth" }) } as unknown as ModelRuntime;
   assert.deepEqual(await discoverPiModels("openai", runtime), { models: [], source: "sdk" });
+});
+
+test("public directory survives a new reader, including an expired offline snapshot", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cll-public-model-catalog-"));
+  const path = join(root, "models.json");
+  try {
+    const first = createPublicModelCatalog(
+      async () => Response.json({ openai: { models: { future: textModel("future") } } }),
+      path,
+    );
+    const expected = await first("openai");
+    let attempts = 0;
+    const offline = async () => {
+      attempts++;
+      throw new Error("offline");
+    };
+    assert.deepEqual(await createPublicModelCatalog(offline, path)("openai"), expected);
+    assert.equal(attempts, 0);
+    await utimes(path, new Date(0), new Date(0));
+    assert.deepEqual(await createPublicModelCatalog(offline, path)("openai"), expected);
+    assert.equal(attempts, 1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
