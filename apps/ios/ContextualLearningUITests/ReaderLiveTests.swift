@@ -1335,7 +1335,15 @@ final class ReaderLiveTests: XCTestCase {
         let tab = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label == %@", title)).firstMatch
         XCTAssertTrue(tab.waitForExistence(timeout: 5), app.debugDescription)
-        tab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        // A busy CI simulator can animate the press without switching tabs. Tap again only while the
+        // tab is unselected, because tapping a selected tab returns it to its first screen.
+        let selected = NSPredicate { _, _ in tab.isSelected }
+        for _ in 0..<3 {
+            tab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let switched = XCTNSPredicateExpectation(predicate: selected, object: nil)
+            if XCTWaiter.wait(for: [switched], timeout: 5) == .completed { return }
+        }
+        XCTFail("Tab \(title) was not selected\n\(app.debugDescription)")
     }
 
     private func waitForPlaybackStatus(
