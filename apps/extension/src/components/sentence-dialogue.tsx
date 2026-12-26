@@ -6,7 +6,7 @@ import React, {
   useState,
   type ReactNode,
 } from "react";
-import { ChevronDown, Play, TriangleAlert } from "lucide-react";
+import { ChevronDown, MessageCircleQuestion, Play, TriangleAlert } from "lucide-react";
 import {
   readerPresentation,
   sceneQualityConcerns,
@@ -29,6 +29,7 @@ import type { UiLocale } from "../i18n/messages";
 import { contextualReaderMessages } from "../i18n/contextual-reader";
 import { sentenceAnalysisCopy } from "../i18n/sentence-analysis";
 import { speechCopy } from "../i18n/speech";
+import { lessonQuestionCopy } from "../i18n/lesson-questions";
 import { SpeechButton } from "./system-speech";
 import { formatLoopTimestamp } from "../video/loop-window";
 import { Button } from "./ui/button";
@@ -214,6 +215,8 @@ type Props = {
   annotatedText: (text: string, segments?: SubtitlePronunciationSegment[]) => ReactNode;
   toolbarPlaybackAction?: ReactNode;
   toolbarActions?: ReactNode;
+  /** Absent where no AI service can answer, such as favorites and the web reader. */
+  onAsk?: (cueIds: string[]) => void;
 };
 
 export function SentenceDialogue({
@@ -231,6 +234,7 @@ export function SentenceDialogue({
   annotatedText,
   toolbarPlaybackAction,
   toolbarActions,
+  onAsk,
 }: Props) {
   const copy = sentenceAnalysisCopy(locale),
     reader = contextualReaderMessages[locale];
@@ -270,6 +274,20 @@ export function SentenceDialogue({
       {pronunciationDiagnosticCopy(locale).missing}
     </p>
   );
+  const askButton = (cueIds: string[], numbers: string, className = "") =>
+    onAsk && (
+      <Button
+        variant="ghost"
+        size="icon"
+        className={"size-8 shrink-0 [&_svg]:size-3.5 " + className}
+        aria-label={lessonQuestionCopy(locale).askSentence + " " + numbers}
+        title={lessonQuestionCopy(locale).askSentence}
+        data-ui="ask-sentence"
+        onClick={() => onAsk(cueIds)}
+      >
+        <MessageCircleQuestion aria-hidden="true" />
+      </Button>
+    );
   const concerns = useMemo(
     () => sceneQualityConcerns(document, sourceScene),
     [document, sourceScene],
@@ -759,7 +777,8 @@ export function SentenceDialogue({
                       className={"size-3.5 " + (openGroups[group.id] ? "rotate-180" : "")}
                     />
                   </Button>
-                  <div className="shrink-0 empty:hidden">
+                  <div className="flex shrink-0 gap-0.5 empty:hidden">
+                    {askButton(group.sourceCueIds, range)}
                     <SpeechButton
                       size="icon"
                       className="size-8 [&_svg]:size-3.5"
@@ -929,7 +948,11 @@ export function SentenceDialogue({
                       <div
                         className={
                           "grid shrink-0 items-start gap-x-0.5 " +
-                          (group ? "grid-cols-[32px]" : "grid-cols-[32px_32px]")
+                          (group
+                            ? "grid-cols-[32px]"
+                            : onAsk
+                              ? "grid-cols-[32px_32px_32px]"
+                              : "grid-cols-[32px_32px]")
                         }
                         data-ui="sentence-actions"
                       >
@@ -938,7 +961,7 @@ export function SentenceDialogue({
                           variant="ghost"
                           className={
                             "row-start-1 size-8 [&_svg]:size-3.5 " +
-                            (group ? "col-start-1" : "col-start-2")
+                            (group ? "col-start-1" : onAsk ? "col-start-3" : "col-start-2")
                           }
                           aria-label={reader.playCue + " " + (index + 1)}
                           data-ui="cue-play"
@@ -948,8 +971,9 @@ export function SentenceDialogue({
                         >
                           <Play aria-hidden="true" />
                         </Button>
+                        {!group && askButton([id], String(index + 1), "col-start-1 row-start-1")}
                         {!group && (
-                          <div className="col-start-1 row-start-1">
+                          <div className={(onAsk ? "col-start-2" : "col-start-1") + " row-start-1"}>
                             <SpeechButton
                               locale={locale}
                               speechKey={id + ":sentence"}

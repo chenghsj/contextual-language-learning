@@ -4,6 +4,7 @@ Notable user-facing changes to AI-powered Contextual Language Learning are recor
 
 ## [Unreleased]
 
+- Ask AI about a sentence or a whole scene while reading a saved lesson in the extension, and follow up on the answer. Questions use the AI service selected in Settings and may use your quota. Conversations are not saved. Update the extension and local service together.
 - Add a web reader for lessons, custom content and favorites stored in Google Drive. It works in the browser without the extension or local service, can add and remove favorites, keeps recently opened items for offline reading and can be installed as an app.
 - Add an iPhone and iPad reader (iOS / iPadOS 17 or later). Import lesson files or download from Google Drive, read with system speech, play YouTube segments, open linked Netflix Moments clips and keep a local review list. It must currently be built from source.
 - Add favorites for lesson scenes and custom content. Favorites are independent copies, so deleting the original lesson keeps them. Optional Google Drive sync shares them with the web and iOS readers.

@@ -13,6 +13,7 @@ import { createPublicationFlow } from "./publication";
 import { handleAgentRequest } from "./agents";
 import { HostRequestSchema } from "@contextual/core";
 import { createSpeechHandler } from "./speech";
+import { createLessonQuestionHandler } from "./lesson-questions";
 import type { HostDispatcherDeps } from "./context";
 
 /** Dispatch validated requests with caller-owned storage, job lifecycle and transport. */
@@ -27,6 +28,7 @@ export function createHostDispatcher({
   const handleFavorites = favorites ? createFavoriteHandler(favorites, reply) : undefined;
   const queue = new GenerationQueue();
   const speech = createSpeechHandler(reply);
+  const questions = createLessonQuestionHandler(storage, reply);
   const {
     deliverDocument,
     finishDocument,
@@ -74,6 +76,7 @@ export function createHostDispatcher({
     try {
       if (handleFavorites && (await handleFavorites(request))) return;
       if (await speech.handle(request)) return;
+      if (await questions.handle(request)) return;
       if (request.type === "getJobExecution") {
         const job = await custom.deps.repository.getJob(request.jobId);
         const standard = job ? null : await storage.jobs.get(request.jobId);
@@ -195,6 +198,7 @@ export function createHostDispatcher({
     interrupt: () => {
       queue.close();
       speech.close();
+      questions.close();
     },
   });
 }

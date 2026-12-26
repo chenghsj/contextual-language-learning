@@ -8,7 +8,8 @@ import {
   FavoriteSyncStatusSchema,
   FavoriteSnapshotSchema,
 } from "./favorites";
-import { ExecutionMetadataSchema } from "./execution";
+import { LESSON_ANSWER_MAX_CHARS } from "./lesson-questions";
+import { ExecutionCallSchema, ExecutionMetadataSchema } from "./execution";
 import { GenerationInputEstimateSchema } from "./usage-estimate";
 import { CustomContentSummarySchema, CustomDriveSummarySchema } from "./custom";
 import { z } from "zod";
@@ -28,7 +29,7 @@ import { PiPromptSchema, PiEventSchema, PiProviderInfoSchema } from "./protocol-
 import { JobSummarySchema } from "./jobs";
 
 /** Increment when the Native Messaging request or response contract changes incompatibly. */
-export const HOST_PROTOCOL_VERSION = 19;
+export const HOST_PROTOCOL_VERSION = 20;
 const id = z.string().min(1).max(100);
 const uuid = z.string().uuid();
 const text = z.string().max(20_000);
@@ -140,6 +141,19 @@ export const HostMessageSchema = z.discriminatedUnion("type", [
   }),
   base.extend({ type: z.literal("speechFinished"), status: z.enum(["completed", "stopped"]) }),
   base.extend({ type: z.literal("speechStopped") }),
+  base.extend({
+    type: z.literal("lessonAnswerDelta"),
+    index: z.number().int().nonnegative(),
+    text: z.string().min(1).max(LESSON_ANSWER_MAX_CHARS),
+  }),
+  base.extend({
+    type: z.literal("lessonAnswerDone"),
+    /** Authoritative complete answer; deltas are only a live preview. */
+    text: z.string().min(1).max(LESSON_ANSWER_MAX_CHARS),
+    incomplete: z.boolean().optional(),
+    call: ExecutionCallSchema,
+  }),
+  base.extend({ type: z.literal("lessonQuestionCancelled") }),
   base.extend({ type: z.literal("generationEstimate"), estimate: GenerationInputEstimateSchema }),
   base.extend({ type: z.literal("jobExecution"), execution: ExecutionMetadataSchema.nullable() }),
   base.extend({

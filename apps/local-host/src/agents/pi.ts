@@ -10,7 +10,7 @@ import {
   SettingsManager,
   type ResourceLoader,
 } from "@earendil-works/pi-coding-agent";
-import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { getSupportedThinkingLevels, type Api, type Model } from "@earendil-works/pi-ai";
 import { getBuiltinModelDataGeneratedAt } from "@earendil-works/pi-ai/providers/all";
 import type { AuthInteraction } from "@earendil-works/pi-ai";
 import {
@@ -22,6 +22,7 @@ import {
   type AgentSettings,
   type ExecutionCall,
   type GenerationActivity,
+  type LessonQuestionTurn,
   type PiProviderInfo,
 } from "@contextual/core";
 import { appConfigRoot } from "../platform/paths";
@@ -407,6 +408,35 @@ export async function resolvePiModel(settings: AgentSettings, inputRuntime?: Mod
     maxOutputTokens: model.maxTokens,
   };
 }
+/** Pi restores earlier turns only from the session manager, not from assigned agent state. */
+function sessionWithHistory(
+  root: string,
+  model: Model<Api>,
+  history: readonly LessonQuestionTurn[] = [],
+): SessionManager {
+  const manager = SessionManager.inMemory(root);
+  for (const { question, answer } of history) {
+    manager.appendMessage({ role: "user", content: question, timestamp: Date.now() });
+    manager.appendMessage({
+      role: "assistant",
+      content: [{ type: "text", text: answer }],
+      api: model.api,
+      provider: model.provider,
+      model: model.id,
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: "stop",
+      timestamp: Date.now(),
+    });
+  }
+  return manager;
+}
 export type PiTextResult = { text: string; call: ExecutionCall; incomplete?: boolean };
 export async function generatePi(
   settings: AgentSettings,
@@ -464,6 +494,10 @@ async function generatePiTextAttempt(
     onRetry?: (notice: RetryNotice) => Promise<void> | void;
     onCall?: (call: ExecutionCall) => Promise<void> | void;
     onActivity?: (activity: GenerationActivity | null) => void;
+    /** Earlier conversation turns; lesson generation never supplies any. */
+    history?: readonly LessonQuestionTurn[];
+    /** Visible answer text as it arrives. Reasoning is never forwarded. */
+    onText?: (delta: string) => void;
   } = {},
 ): Promise<PiTextResult> {
   assertPiProvider(settings.provider);
@@ -493,7 +527,7 @@ async function generatePiTextAttempt(
     tools: [],
     noTools: "all",
     resourceLoader: lessonResources(options.format, options.systemPrompt),
-    sessionManager: SessionManager.inMemory(root),
+    sessionManager: sessionWithHistory(root, model, options.history),
     settingsManager: SettingsManager.inMemory({
       compaction: { enabled: false },
       retry: { enabled: false },
@@ -538,6 +572,8 @@ async function generatePiTextAttempt(
   const unsubscribe = session.subscribe(event => {
     if (event.type !== "message_update") return;
     const type = event.assistantMessageEvent.type;
+    if (event.assistantMessageEvent.type === "text_delta")
+      options.onText?.(event.assistantMessageEvent.delta);
     const state = type.startsWith("thinking_")
       ? "thinking"
       : type.startsWith("text_")

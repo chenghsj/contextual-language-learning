@@ -19,6 +19,7 @@
     "test:local-model-ui": "node scripts/local-model-acceptance.mjs",
     "test:provider-layout-ui": "node scripts/provider-layout-acceptance.mjs",
     "test:provider-catalog-ui": "node --import tsx scripts/provider-catalog-acceptance.mjs",
+    "test:lesson-questions-ui": "node scripts/lesson-questions-acceptance.mjs",
     "test:dialog-ui": "node scripts/dialog-acceptance.mjs",
     "test:redesign-ui": "node scripts/redesign-acceptance.mjs",
     "test:subtitle-recovery-ui": "node scripts/subtitle-recovery-acceptance.mjs",

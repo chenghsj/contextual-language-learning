@@ -41,3 +41,4 @@ export * from "./plain-excerpt";
 export * from "./local-model";
 export * from "./custom-model";
 export * from "./model-catalog";
+export * from "./lesson-questions";

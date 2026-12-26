@@ -1,7 +1,7 @@
 {
   "contractVersion": 1,
-  "sourceHash": "cc157ec4fa0a165bf1e1db4b95302ede70253db4481a0c092db59c96645c0077",
-  "bundleHash": "82bc4f8a56767cb7f4a1b67d03d77f5a467b8bef67245f404cba7e60b1e0f492",
+  "sourceHash": "3acaecb4a64771775a37e0d69ccf8d4345fa2c8cff3f72b4bef117729939df77",
+  "bundleHash": "2bb62b173a82552bb6c9e87587213e83db9f278bd98faa04bab2bf4fc1a764d3",
   "inputs": [
     "apps/extension/src/i18n/quality-concerns.ts",
     "apps/extension/src/lib/time-display.ts",
@@ -161,6 +161,7 @@
     "packages/core/src/jobs.ts",
     "packages/core/src/languages.ts",
     "packages/core/src/learning-points.ts",
+    "packages/core/src/lesson-questions.ts",
     "packages/core/src/local-model.ts",
     "packages/core/src/model-catalog.ts",
     "packages/core/src/native-messaging.ts",

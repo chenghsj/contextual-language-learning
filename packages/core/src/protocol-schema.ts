@@ -10,6 +10,7 @@ import { CustomGenerationRequestSchema } from "./custom";
 import { z } from "zod";
 import { isPiProviderId } from "./pi-providers";
 import { SpeechInputSchema } from "./speech";
+import { LessonQuestionSchema } from "./lesson-questions";
 import { AgentSettingsSchema, GenerationRequestSchema, PlaybackOverrideSchema } from "./schema";
 
 export interface AgentModel {
@@ -124,6 +125,12 @@ export const HostRequestSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("speak"), id: z.string().uuid(), input: SpeechInputSchema }),
   z.object({ type: z.literal("stopSpeech"), id: z.string().uuid(), speechId: z.string().uuid() }),
+  LessonQuestionSchema.extend({ type: z.literal("askLesson"), id: z.string().uuid() }),
+  z.object({
+    type: z.literal("cancelLessonQuestion"),
+    id: z.string().uuid(),
+    questionId: z.string().uuid(),
+  }),
   z.object({
     type: z.literal("estimateGeneration"),
     id: z.string().uuid(),
