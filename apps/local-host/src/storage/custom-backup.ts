@@ -29,22 +29,17 @@ export function createCustomPublication(
   async function backup(id: string, requestId: string): Promise<void> {
     if (running.has(id)) return running.get(id);
     const work = serialized(id, async () => {
-      const job = await repository.getJob(id),
+      const job = await repository.getRecord(id),
         document = await repository.getDocument(id);
-      if (!job || !document || !job.summary.backup)
+      if (!job || !document || !job.backup)
         throw new Error("Custom backup needs a saved local document and selected account");
-      const accountId = job.summary.backup.accountId;
-      await repository.updateJob(id, current => ({
+      const accountId = job.backup.accountId;
+      await repository.updateBackup(id, current => ({
         ...current,
-        summary: {
-          ...current.summary,
-          backup: {
-            ...current.summary.backup!,
-            status: "uploading",
-            error: undefined,
-            updatedAt: new Date().toISOString(),
-          },
-        },
+        accountId,
+        status: "uploading",
+        error: undefined,
+        updatedAt: new Date().toISOString(),
       }));
       try {
         let location = "";
@@ -62,34 +57,24 @@ export function createCustomPublication(
             await new Promise(resolve => setTimeout(resolve, 500 * 2 ** attempt));
           }
         }
-        await repository.updateJob(id, current => ({
+        await repository.updateBackup(id, current => ({
           ...current,
-          summary: {
-            ...current.summary,
-            backup: {
-              ...current.summary.backup!,
-              status: "backed-up",
-              location,
-              revision: contentHash(JSON.stringify(document)),
-              error: undefined,
-              updatedAt: new Date().toISOString(),
-            },
-          },
+          accountId,
+          status: "backed-up",
+          location,
+          revision: contentHash(JSON.stringify(document)),
+          error: undefined,
+          updatedAt: new Date().toISOString(),
         }));
         reply({ id: requestId, type: "backupPublished", jobId: id, location });
       } catch (error) {
         const message = String(error).slice(0, 1200);
-        await repository.updateJob(id, current => ({
+        await repository.updateBackup(id, current => ({
           ...current,
-          summary: {
-            ...current.summary,
-            backup: {
-              ...current.summary.backup!,
-              status: error instanceof DriveContentConflict ? "conflict" : "failed",
-              error: message,
-              updatedAt: new Date().toISOString(),
-            },
-          },
+          accountId,
+          status: error instanceof DriveContentConflict ? "conflict" : "failed",
+          error: message,
+          updatedAt: new Date().toISOString(),
         }));
         reply({ id: requestId, type: "backupFailed", jobId: id, message });
         throw error;
@@ -105,13 +90,7 @@ export function createCustomPublication(
   async function localCopy(document: CustomDocument, requestId: string) {
     const destination = document.request.destination;
     if (destination?.kind !== "local" || !destination.directory) {
-      await repository.updateJob(document.id, current => ({
-        ...current,
-        summary: {
-          ...current.summary,
-          publication: { status: "published", location: "custom-v1" },
-        },
-      }));
+      await repository.setPublication(document.id, { status: "published", location: "custom-v1" });
       reply({ id: requestId, type: "published", jobId: document.id, location: "custom-v1" });
       return;
     }
@@ -151,53 +130,42 @@ export function createCustomPublication(
             throw new Error("Local copy conflicts with an existing file; original files preserved");
         }
       }
-      await repository.updateJob(document.id, current => ({
-        ...current,
-        summary: { ...current.summary, publication: { status: "published", location: folder } },
-      }));
+      await repository.setPublication(document.id, { status: "published", location: folder });
       reply({ id: requestId, type: "published", jobId: document.id, location: folder });
     } catch (error) {
       const message = String(error);
-      await repository.updateJob(document.id, current => ({
-        ...current,
-        summary: { ...current.summary, publication: { status: "failed", error: message } },
-      }));
+      await repository.setPublication(document.id, { status: "failed", error: message });
       reply({ id: requestId, type: "publicationFailed", jobId: document.id, message });
     }
   }
   async function afterSave(document: CustomDocument, requestId: string) {
     await localCopy(document, requestId);
-    const job = await repository.getJob(document.id);
-    if (job?.summary.backup) await backup(document.id, requestId).catch(() => {});
+    const job = await repository.getRecord(document.id);
+    if (job?.backup) await backup(document.id, requestId).catch(() => {});
   }
   async function resume(requestId: string) {
-    for (const job of await repository.listJobs())
-      if (
-        job.summary.status === "completed" &&
-        ["pending", "uploading"].includes(job.summary.backup?.status ?? "")
-      )
-        await backup(job.summary.id, requestId).catch(() => {});
+    for (const job of await repository.listRecords())
+      if (job.status === "completed" && ["pending", "uploading"].includes(job.backup?.status ?? ""))
+        await backup(job.id, requestId).catch(() => {});
   }
   async function schedule(accountId: string) {
     let count = 0;
-    for (const listed of await repository.listJobs()) {
-      const added = await skipUnreadable(listed.summary.id, () =>
-        serialized(listed.summary.id, async () => {
-          const job = await repository.getJob(listed.summary.id);
-          const document = await repository.getDocument(listed.summary.id);
-          if (!job || !document || job.summary.status !== "completed") return false;
+    for (const { id } of await repository.listRecords()) {
+      const added = await skipUnreadable(id, () =>
+        serialized(id, async () => {
+          const job = await repository.getRecord(id);
+          const document = await repository.getDocument(id);
+          if (!job || !document || job.status !== "completed") return false;
           if (
-            job.summary.backup?.status === "backed-up" &&
-            job.summary.backup.accountId === accountId &&
-            job.summary.backup.revision === contentHash(JSON.stringify(document))
+            job.backup?.status === "backed-up" &&
+            job.backup.accountId === accountId &&
+            job.backup.revision === contentHash(JSON.stringify(document))
           )
             return false;
-          await repository.updateJob(job.summary.id, current => ({
-            ...current,
-            summary: {
-              ...current.summary,
-              backup: { status: "pending", accountId, updatedAt: new Date().toISOString() },
-            },
+          await repository.updateBackup(id, () => ({
+            status: "pending",
+            accountId,
+            updatedAt: new Date().toISOString(),
           }));
           return true;
         }),

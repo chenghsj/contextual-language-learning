@@ -58,6 +58,7 @@ export function createCustomHandler(
       }));
     for (const job of await repository.listJobs()) {
       if (
+        job.historyHidden ||
         job.summary.status === "cancelled" ||
         local.some(doc => doc.documentId === job.summary.id) ||
         customDuplicateKey(job.request) !== fingerprint
@@ -173,9 +174,9 @@ export function createCustomHandler(
       case "listCustomDocuments": {
         const unreadable = new Set<string>();
         const report = (id: string) => void unreadable.add(id);
-        const jobs = await repository.listJobs(report),
+        const jobs = await repository.listRecords(report),
           documents = await repository.listDocuments(report),
-          byId = new Map(jobs.map(job => [job.summary.id, job.summary]));
+          byId = new Map(jobs.map(job => [job.id, job]));
         reply({
           id: request.id,
           type: "customDocuments",

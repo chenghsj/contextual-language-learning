@@ -49,9 +49,14 @@ export class CustomJobManager {
           },
         }));
     }
-    return (await this.deps.repository.listJobs())
-      .filter(job => !job.historyHidden)
-      .map(job => job.summary);
+    const visible: JobSummary[] = [];
+    for (const job of await this.deps.repository.listJobs()) {
+      if (!job.historyHidden) visible.push(job.summary);
+      // Earlier versions only hid cleared jobs. Finish that deletion; a failure stays hidden
+      // and is retried on the next listing.
+      else await this.deps.repository.deleteHistory(job.summary.id).catch(() => {});
+    }
+    return visible;
   }
   async start(requestId: string, input: CustomGenerationRequest): Promise<CustomDocument> {
     if (this.isRunning() || this.otherBusy())
