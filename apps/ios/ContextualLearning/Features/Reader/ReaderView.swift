@@ -680,7 +680,7 @@ struct SentenceActions: View {
                 }
                 .font(.subheadline).buttonStyle(.borderless)
                 .accessibilityIdentifier("review-" + groupID)
-                .tint(isReviewing ? palette.success : palette.secondaryText)
+                .tint(isReviewing ? palette.accent : palette.secondaryText)
             }
         }
     }
