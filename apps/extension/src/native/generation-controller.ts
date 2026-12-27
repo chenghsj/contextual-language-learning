@@ -166,6 +166,8 @@ export function installGenerationController(
   };
   const runs = new Map<string, Run>();
   const speechOwners = new Map<string, chrome.runtime.Port>();
+  /** Lesson questions and answers are private to the panel that asked. */
+  const questionOwners = new Map<string, chrome.runtime.Port>();
   function selectActive() {
     const values = [...runs.values()].filter(run => run.summary?.status !== "cancelled");
     active =
@@ -235,7 +237,10 @@ export function installGenerationController(
   }
 
   function broadcast(message: GenerationControllerMessage): void {
-    for (const client of clients) {
+    const owner = "id" in message ? questionOwners.get(message.id) : undefined;
+    // An answer may still arrive after its panel closed; no other panel may see it.
+    if (!owner && /^lesson(?:Answer|Question)/.test(message.type)) return;
+    for (const client of owner ? [owner] : clients) {
       try {
         client.postMessage(message);
       } catch {
@@ -277,6 +282,7 @@ export function installGenerationController(
         for (const run of runs.values()) notifyAttention("interrupted", run);
         googleTabs.finishAll();
         clearPending();
+        questionOwners.clear();
         runs.clear();
         active = null;
         broadcast(state());
@@ -314,6 +320,7 @@ export function installGenerationController(
           googleTabs.finishAll();
           clearPending();
           authOwners.clear();
+          questionOwners.clear();
           outbox = [];
           runs.clear();
           active = null;
@@ -407,7 +414,10 @@ export function installGenerationController(
                     ? message.type === "result" ||
                       ((message.type === "documentChunk" || message.type === "customChunk") &&
                         message.index === message.total - 1)
-                    : true));
+                    : type === "askLesson"
+                      ? message.type === "lessonAnswerDone" ||
+                        message.type === "lessonQuestionCancelled"
+                      : true));
       if (run) {
         if (message.type === "result") run.documentId = message.document.id;
         if (message.type === "documentChunk") run.documentId = message.documentId;
@@ -453,6 +463,7 @@ export function installGenerationController(
         selectActive();
       }
       broadcast(message);
+      if (terminal) questionOwners.delete(message.id);
       if (message.type === "job" || terminal) broadcast(state());
       disconnectIdleHost();
     });
@@ -477,6 +488,7 @@ export function installGenerationController(
       for (const run of runs.values()) notifyAttention("interrupted", run);
       googleTabs.finishAll();
       clearPending();
+      questionOwners.clear();
       runs.clear();
       active = null;
       broadcast(state());
@@ -540,6 +552,14 @@ export function installGenerationController(
           id: request.id,
           type: "error",
           message: "Speech downloads are managed by the background download service.",
+        });
+        return;
+      }
+      if (request.type === "cancelLessonQuestion") {
+        client.postMessage({
+          id: request.id,
+          type: "error",
+          message: "A lesson question is cancelled by closing the connection that asked it.",
         });
         return;
       }
@@ -657,6 +677,7 @@ export function installGenerationController(
         if (request.type === "piLogin" || request.type === "driveConnect")
           authOwners.set(request.id, client);
         if (request.type === "speak") speechOwners.set(request.id, client);
+        if (request.type === "askLesson") questionOwners.set(request.id, client);
         if (ready) native.postMessage(request);
         else {
           const startHandshake = outbox.length === 0;
@@ -667,6 +688,7 @@ export function installGenerationController(
       } catch (error) {
         forgetPending(request.id);
         speechOwners.delete(request.id);
+        questionOwners.delete(request.id);
         const failedRun = runs.get(request.id);
         if (failedRun) {
           notifyAttention("failed", failedRun);
@@ -693,6 +715,22 @@ export function installGenerationController(
             id: crypto.randomUUID(),
             type: "stopSpeech",
             speechId: id,
+          });
+        else {
+          outbox = outbox.filter(request => request.id !== id);
+          forgetPending(id);
+        }
+      }
+      for (const [id, owner] of questionOwners) {
+        if (owner !== client) continue;
+        questionOwners.delete(id);
+        // The question stays pending until the Host confirms, so the connection
+        // cannot close before the AI request has been stopped.
+        if (ready)
+          host?.postMessage({
+            id: crypto.randomUUID(),
+            type: "cancelLessonQuestion",
+            questionId: id,
           });
         else {
           outbox = outbox.filter(request => request.id !== id);

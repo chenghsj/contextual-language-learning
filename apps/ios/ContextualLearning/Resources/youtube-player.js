@@ -150,7 +150,12 @@
       videoId: videoID,
       width: "100%",
       height: "100%",
-      playerVars: { playsinline: 1, origin: window.location.origin, start: request.startSeconds },
+      playerVars: {
+        playsinline: 1,
+        origin: window.location.origin,
+        start: request.startSeconds,
+        mute: window.CLLYouTubeMuted ? 1 : 0,
+      },
       events: {
         onReady() {
           ready = true;

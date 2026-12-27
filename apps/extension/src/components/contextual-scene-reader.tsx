@@ -56,6 +56,9 @@ import { openOrFocusVideoTab } from "../video/tab";
 import { useVideoReaderHealth } from "../hooks/use-video-reader-health";
 import type { VideoAdapter } from "../video/types";
 import { SentenceDialogue } from "./sentence-dialogue";
+import type { LessonQuestionTarget, LessonQuestionView } from "./lesson-questions";
+import { lessonQuestionCopy } from "../i18n/lesson-questions";
+import { restoreFocusWithoutTooltip } from "./icon-tooltip";
 import { SelectionSpeech } from "./selection-speech";
 import { SpeechStatus, useSystemSpeech } from "./system-speech";
 import { Button } from "./ui/button";
@@ -82,6 +85,8 @@ type Props = {
   onBack?: () => void;
   backLabel?: string;
   menuActions?: { label: string; onSelect: () => void }[];
+  /** Supplied only for saved lessons that a connected Host can answer questions about. */
+  renderQuestions?: (view: LessonQuestionView) => React.ReactNode;
   adapter: VideoAdapter;
   locale: UiLocale;
   repeat: Repeat;
@@ -135,6 +140,7 @@ export function ContextualSceneReader({
   onBack,
   backLabel,
   menuActions = [],
+  renderQuestions,
   document,
   adapter,
   locale,
@@ -189,6 +195,24 @@ export function ContextualSceneReader({
   const lines = scene.cueIds.map(id => cues.get(id)).filter((cue): cue is SubtitleCue => !!cue);
   const [target, setTarget] = useState<PlaybackTarget>({ type: "scene", sceneId: scene.id });
   const [translationVisible, setTranslationVisible] = useState(false);
+  const [questionTarget, setQuestionTarget] = useState<LessonQuestionTarget | null>(null);
+  const [questionsOpen, setQuestionsOpen] = useState(false);
+  const questionOpener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    // Leaving a scene ends its conversations; returning must not reopen the panel.
+    setQuestionTarget(null);
+    setQuestionsOpen(false);
+  }, [document.id, scene.id]);
+  function askAbout(cueIds: string[]): void {
+    const focused = window.document.activeElement;
+    questionOpener.current = focused instanceof HTMLElement ? focused : null;
+    setQuestionTarget({
+      sceneId: scene.id,
+      cueIds,
+      quote: cueIds.length ? cueIds.map(id => cues.get(id)?.originalText).join(" ") : scene.title,
+    });
+    setQuestionsOpen(true);
+  }
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const speechPreparation = useRef(Promise.resolve());
@@ -1285,16 +1309,30 @@ export function ContextualSceneReader({
                     )
                   }
                   toolbarActions={
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="[&_svg]:size-3.5 h-8 min-h-8 px-2 text-xs text-muted-foreground"
-                      aria-pressed={translationVisible}
-                      onClick={() => setTranslationVisible(value => !value)}
-                    >
-                      {translationVisible ? copy.hideTranslation : copy.translation}
-                    </Button>
+                    <>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="[&_svg]:size-3.5 h-8 min-h-8 px-2 text-xs text-muted-foreground"
+                        aria-pressed={translationVisible}
+                        onClick={() => setTranslationVisible(value => !value)}
+                      >
+                        {translationVisible ? copy.hideTranslation : copy.translation}
+                      </Button>
+                      {renderQuestions && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 min-h-8 px-2 text-xs text-muted-foreground"
+                          data-ui="ask-scene"
+                          onClick={() => askAbout([])}
+                        >
+                          {lessonQuestionCopy(locale).askScene}
+                        </Button>
+                      )}
+                    </>
                   }
+                  onAsk={renderQuestions ? askAbout : undefined}
                   document={document}
                   scene={scene}
                   locale={locale}
@@ -1529,6 +1567,16 @@ export function ContextualSceneReader({
             {menuActions.length > 0 && playerOptions(false)}
           </div>
         </footer>
+      )}
+      {renderQuestions && questionTarget?.sceneId === scene.id && (
+        <React.Fragment key={document.id + ":" + scene.id}>
+          {renderQuestions({
+            target: questionTarget,
+            open: questionsOpen,
+            onClose: () => setQuestionsOpen(false),
+            restoreFocus: () => restoreFocusWithoutTooltip(questionOpener.current),
+          })}
+        </React.Fragment>
       )}
     </div>
   );

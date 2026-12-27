@@ -274,6 +274,8 @@ private enum ReaderColumn {
     static let outerInset: CGFloat = 10
     static let textInset: CGFloat = 12
     static let spacing: CGFloat = 22
+    /// Keeps lines readable on a wide iPad column; narrower columns still fill their width.
+    static let maxWidth: CGFloat = 720
     static let scrollSpace = "reader-content"
 }
 
@@ -401,9 +403,9 @@ struct ReaderView: View {
                             .padding(.horizontal, ReaderColumn.textInset)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: ReaderColumn.maxWidth, alignment: .leading)
                     .padding(ReaderColumn.outerInset)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity)
                 }
                 .accessibilityIdentifier("reader-content-scroll")
                 .coordinateSpace(name: ReaderColumn.scrollSpace)
@@ -678,7 +680,7 @@ struct SentenceActions: View {
                 }
                 .font(.subheadline).buttonStyle(.borderless)
                 .accessibilityIdentifier("review-" + groupID)
-                .tint(isReviewing ? palette.success : palette.secondaryText)
+                .tint(isReviewing ? palette.accent : palette.secondaryText)
             }
         }
     }

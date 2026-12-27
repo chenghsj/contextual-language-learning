@@ -9,6 +9,7 @@ import { getFavoritesStore } from "./lib/favorites-store";
 import { sameFavoriteCollection } from "./native/favorite-chunks";
 import { favoritesCopy } from "./i18n/favorites";
 import { ContextualSceneReader } from "./components/contextual-scene-reader";
+import { askLesson } from "./native/lesson-questions";
 import { getJobPreview, type JobPreviewInfo } from "./native/host-client";
 import { createPreviewSession } from "./native/preview-session";
 import { generationPreviewCopy } from "./i18n/generation-preview";
@@ -205,6 +206,11 @@ const SiriVoiceManagerPage = deferView(() =>
 );
 const PiSettings = deferView(() =>
   import("./components/pi-settings").then(module => ({ default: module.PiSettings })),
+);
+const LessonQuestionSheet = deferView(() =>
+  import("./components/lesson-questions").then(module => ({
+    default: module.LessonQuestionSheet,
+  })),
 );
 const CustomViewer = deferView(() =>
   import("./components/custom-viewer").then(module => ({ default: module.CustomViewer })),
@@ -3579,6 +3585,39 @@ function AppContent() {
                   ]}
                   document={document}
                   favoriteControl={previewInfo ? () => null : undefined}
+                  renderQuestions={
+                    previewInfo
+                      ? undefined
+                      : view => (
+                          // The Sheet uses a portal; only loading or a failed load shows here.
+                          <div className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background px-4 empty:hidden">
+                            <DeferredView locale={uiLocale}>
+                              <LessonQuestionSheet
+                                {...view}
+                                documentId={document.id}
+                                language={document.profile.targetLanguage}
+                                locale={uiLocale}
+                                agent={agent}
+                                service={
+                                  hostReady && installed?.[agent.provider]
+                                    ? agentDisplayName(
+                                        agent.provider,
+                                        agentCatalog.find(entry => entry.id === agent.provider)
+                                          ?.label,
+                                      ) + (agent.modelId ? " · " + agent.modelId : "")
+                                    : null
+                                }
+                                ask={askLesson}
+                                onOpenSettings={() => {
+                                  setReturnPage("lesson");
+                                  setSettingsSection("ai");
+                                  setPage("settings");
+                                }}
+                              />
+                            </DeferredView>
+                          </div>
+                        )
+                  }
                   adapter={readerAdapter}
                   locale={uiLocale}
                   repeat={repeat}

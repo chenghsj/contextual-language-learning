@@ -5,7 +5,7 @@ This policy describes what the current open-source applications do: the browser 
 In short:
 
 - The project runs no server that receives your lessons, and its own code contains no analytics, advertising or telemetry.
-- Subtitles and lessons are stored on your devices. They leave them when you generate content with a hosted AI provider or use Google Drive.
+- Subtitles and lessons are stored on your devices. They leave them when you generate content or ask about a lesson with a hosted AI provider, or use Google Drive.
 - Deleting something in one place does not delete every copy. See [Retention and deletion](#retention-and-deletion).
 
 ## What is stored, and where
@@ -55,6 +55,8 @@ Subtitle requests go to YouTube or Netflix using your existing browser session. 
 ## When information leaves your device
 
 **AI generation.** When you start generation, the Host sends the subtitle text, video title and generation instructions to your selected provider. For custom content, it sends your prompt and the parts of the source you chose to include. Later steps also send earlier results back to the provider. Requests identify the client as the Pi SDK, including its version and your operating system type. If you configure a local model, requests go to the address you enter; that address can also be a remote server. The provider's own terms govern collection, logging and retention, so review them before submitting confidential material.
+
+**Questions about a lesson.** When you ask the AI about a sentence or scene, the Host sends your question to the provider selected in Settings, together with the video title, that scene's subtitles, translations and related explanations, up to ten subtitles before and after it, and your recent questions and answers about the same sentence or scene. The conversation is kept only in the side panel's memory. It is not saved or added to exports or Drive backups, and it is cleared when you change scene, leave the lesson or close the panel. The provider may keep its own copy under its terms.
 
 **Sign-in and model lists.** Connecting a provider contacts that provider's sign-in service. ChatGPT sign-in includes the random installation ID. When you view, open or refresh a model list, the Host may download public lists from `models.dev` and `pi.dev`, the Pi SDK's site, or ask the connected provider. Requests to these two sites contain no subtitles or credentials, but both sites can see your IP address. The `models.dev` request does not reveal your provider choice. The `pi.dev` request names the provider whose list is being updated and includes the Pi SDK version and your operating system type.
 

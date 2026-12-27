@@ -98,6 +98,98 @@ test("speech queued before the handshake is removed when its panel closes", () =
   assert.equal(app.native.disconnected, true);
 });
 
+const lessonQuestion = () => ({
+  id: randomUUID(),
+  type: "askLesson",
+  documentId: randomUUID(),
+  sceneId: randomUUID(),
+  cueIds: [],
+  agent: { provider: "openai", modelId: "model" },
+  history: [],
+  question: "Why?",
+});
+const received = (port: { sent: unknown[] }, id: string) =>
+  (port.sent as { id?: string; type: string }[]).filter(message => message.id === id);
+
+test("answers reach only the panel that asked, and closing it stops the AI request", () => {
+  const app = setup();
+  const owner = app.connectPanel();
+  const other = app.connectPanel();
+  const jobId = randomUUID();
+  owner.onMessage.fire({ id: jobId, type: "resume", jobId });
+  const ask = lessonQuestion();
+  owner.onMessage.fire(ask);
+  app.native.onMessage.fire({ id: ask.id, type: "lessonAnswerDelta", index: 0, text: "One" });
+  assert.equal(received(owner, ask.id).length, 1);
+  owner.disconnect();
+  const cancel = (app.native.sent as { type: string; questionId?: string }[]).filter(
+    message => message.type === "cancelLessonQuestion",
+  );
+  assert.deepEqual(
+    cancel.map(message => message.questionId),
+    [ask.id],
+  );
+  app.native.onMessage.fire({ id: ask.id, type: "lessonAnswerDelta", index: 1, text: "Two" });
+  app.native.onMessage.fire({ id: jobId, type: "generationSettled" });
+  other.disconnect();
+  assert.equal(app.native.disconnected, false, "the Host stays until the question has stopped");
+  app.native.onMessage.fire({ id: ask.id, type: "lessonQuestionCancelled" });
+  assert.equal(app.native.disconnected, true);
+  assert.deepEqual(received(other, ask.id), []);
+});
+
+test("a finished question needs no cancellation, and Host failures reach only its panel", () => {
+  const app = setup();
+  const owner = app.connectPanel();
+  const other = app.connectPanel();
+  const done = lessonQuestion();
+  owner.onMessage.fire(done);
+  app.native.onMessage.fire({
+    id: done.id,
+    type: "lessonAnswerDone",
+    text: "Answer",
+    call: { step: "question", provider: "openai", modelId: "m", at: new Date(0).toISOString() },
+  });
+  const failed = lessonQuestion();
+  owner.onMessage.fire(failed);
+  app.native.disconnect();
+  owner.disconnect();
+  assert.deepEqual(
+    [done.id, failed.id].map(id => received(owner, id).map(message => message.type)),
+    [["lessonAnswerDone"], ["error"]],
+  );
+  assert.deepEqual([...received(other, done.id), ...received(other, failed.id)], []);
+  assert.equal(
+    (app.native.sent as { type: string }[]).some(m => m.type === "cancelLessonQuestion"),
+    false,
+  );
+});
+
+test("questions queued before the handshake are dropped, and panels cannot cancel by ID", () => {
+  const app = setup(
+    () => {},
+    () => {},
+    false,
+  );
+  const owner = app.connectPanel();
+  const other = app.connectPanel();
+  const ask = lessonQuestion();
+  owner.onMessage.fire(ask);
+  const id = randomUUID();
+  other.onMessage.fire({ id, type: "cancelLessonQuestion", questionId: ask.id });
+  assert.deepEqual(
+    received(other, id).map(message => message.type),
+    ["error"],
+  );
+  owner.disconnect();
+  other.disconnect();
+  assert.equal(app.native.disconnected, true);
+  assert.equal(
+    (app.native.sent as { type: string }[]).some(message => message.type !== "health"),
+    false,
+  );
+});
+
 type Listener<T> = (value: T) => void;
 function emitter<T>() {
   const listeners: Listener<T>[] = [];

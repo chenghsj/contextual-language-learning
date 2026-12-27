@@ -118,17 +118,24 @@ struct AppRootView: View {
     let cloud: CloudLibraryModel
     @AppStorage("appColorTheme") private var colorTheme = AppColorTheme.ocean.rawValue
     @AppStorage("appAppearance") private var appearance = AppAppearance.system.rawValue
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
         let palette = AppPalette(theme: .resolved(colorTheme))
         TabView {
             LibraryView(library: library, speech: speech, cloud: cloud)
+                .environment(\.horizontalSizeClass, horizontalSizeClass)
                 .tabItem { Label("教材庫", systemImage: "books.vertical") }
             ReviewView(library: library, speech: speech)
+                .environment(\.horizontalSizeClass, horizontalSizeClass)
                 .tabItem { Label("複習", systemImage: "rectangle.on.rectangle") }
             SettingsView(library: library, speech: speech, cloud: cloud)
+                .environment(\.horizontalSizeClass, horizontalSizeClass)
                 .tabItem { Label("設定", systemImage: "gearshape") }
         }
+        // A tab bar across the top of an iPad pushes both split-view columns down a row and
+        // leaves the sidebar's share of that row empty. A compact bar sits at the bottom.
+        .environment(\.horizontalSizeClass, .compact)
         .tint(palette.accent)
         .environment(\.appPalette, palette)
         .preferredColorScheme(AppAppearance.resolved(appearance).colorScheme)

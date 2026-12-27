@@ -321,14 +321,20 @@ struct YouTubePlaybackPanel: View {
 
 private enum YouTubeIFrameAPI {
     static var markup: String {
+        let api =
+            #"<script src="https://www.youtube.com/iframe_api" "#
+            + #"onerror="CLLYouTubeNetworkFailure()"></script>"#
         #if DEBUG
             let arguments = ProcessInfo.processInfo.arguments
-            if arguments.contains("--ui-testing"), arguments.contains("--simulated-player") {
-                return "<script>" + simulated + "</script>"
+            if arguments.contains("--ui-testing") {
+                if arguments.contains("--simulated-player") {
+                    return "<script>" + simulated + "</script>"
+                }
+                // A UI test run plays the real video many times over; keep it silent.
+                return "<script>window.CLLYouTubeMuted = true;</script>" + api
             }
         #endif
-        return #"<script src="https://www.youtube.com/iframe_api" "#
-            + #"onerror="CLLYouTubeNetworkFailure()"></script>"#
+        return api
     }
 
     #if DEBUG

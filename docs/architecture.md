@@ -79,7 +79,7 @@ packages/reader-ui/      共用的安全 Markdown 呈現
 scripts/                 安裝、檢查與發行包裝
 ```
 
-Extension 與 Host 都依賴 core，兩個 app 之間以訊息契約溝通。網站重用 Extension 的 Reader。iOS 由 `apps/ios/scripts/build-contract.mjs` 把 core 與部分 Extension 邏輯打包成內建的 JavaScript 契約；修改這些來源後必須重新產生，否則 CI 的 `--check` 會失敗。Host 的 `storage/ports.ts` 定義 repository 介面；`index.ts` 注入檔案實作、JobManager 與回覆函式。`host/dispatcher.ts` 驗證輸入後交給 generation、custom、lessons、publication、agents、drive、speech 等 handler。
+Extension 與 Host 都依賴 core，兩個 app 之間以訊息契約溝通。網站重用 Extension 的 Reader。iOS 由 `apps/ios/scripts/build-contract.mjs` 把 core 與部分 Extension 邏輯打包成內建的 JavaScript 契約；修改這些來源後必須重新產生，否則 CI 的 `--check` 會失敗。Host 的 `storage/ports.ts` 定義 repository 介面；`index.ts` 注入檔案實作、JobManager 與回覆函式。`host/dispatcher.ts` 驗證輸入後交給 generation、custom、lessons、lesson-questions、publication、agents、drive、speech 等 handler。
 
 `App.tsx` 保留應用導航、全域偏好與跨頁事件。Create 的草稿恢復、步驟、分析範圍、本次設定覆寫、預估及送出條件由 [`use-create-flow.ts`](../apps/extension/src/hooks/use-create-flow.ts) 管理；[`create-frame.tsx`](../apps/extension/src/components/create-frame.tsx) 管理其導覽、捲動與 Footer。來源、內容設定及確認的 JSX 仍由 App 組裝。`GenerationSession` 的生命週期維持由 App 擁有，不隨 Create 導覽結束。
 
@@ -129,6 +129,22 @@ App / generation-session
 
 文字與播放各有依據：`sourceSpans` 對照原文；播放採原字幕時間及校正範圍，不從字元位置推算音訊切點。系統朗讀讀取選定教材文字，與影片循環播放分開。
 
+### 教材問答
+
+已儲存標準教材的 Reader 可就一個句組或整個場景詢問 AI。收藏、自訂內容、生成預覽、網站與 iOS 沒有這個入口。
+
+```text
+lesson-questions.tsx → native/lesson-questions（每題一條連線）
+  → background generation-controller（記錄提問的側欄）
+  → host/lesson-questions → generation/lesson-question（組上下文）
+  → agents/pi generatePiText
+```
+
+- 側欄只送教材、場景與字幕 ID、問題及最近的對話；Host 自行讀取教材並核對 ID。上下文包含場景字幕與翻譯、相關解說，以及場景前後各最多 10 條字幕。教材資料放在使用者訊息，不進 system prompt。
+- 對話只存在側欄記憶體，換場景、離開 Reader 或關閉側欄即清除；Host 不保存對話、答案或用量。最多附上最近 6 輪完成的問答，且受共用字數上限約束，停止或失敗的回答不列入。
+- `lessonAnswerDelta` 是即時預覽，`lessonAnswerDone` 的文字為準。兩者只傳給提問的連線；連線關閉時 Background 送出 `cancelLessonQuestion`，並等 Host 確認停止後才可能中斷 Host。
+- 問答不進生成 FIFO，可與生成同時執行並共用 provider 額度。同一 Host 一次回答一題，逾時為 5 分鐘。
+
 ## 5. 任務、並行與恢復
 
 | 範圍                  | 目前行為                                                              |
@@ -138,6 +154,7 @@ App / generation-session
 | 入列與執行            | 分開序列化，前一任務執行時可保存後續任務                              |
 | 關閉側欄              | 移除訂閱；活躍生成由 Background 保持 Host 連線                        |
 | 側欄結束朗讀          | 停止該側欄擁有的語音，不取消生成                                      |
+| 關閉問答面板或側欄    | 停止該次回答，不取消生成                                              |
 | 瀏覽器退出／Host 中斷 | 停止執行並保留 checkpoint，沒有 daemon 接手                           |
 | 重新開啟              | 列表依 owner PID 辨識失去執行者的任務，標記 waiting，由使用者要求續跑 |
 | 背景斷線重連          | 最多依 1／2／4 秒重試，只握手與查詢狀態，不重送生成等副作用請求       |
@@ -205,7 +222,7 @@ Antigravity 只接入 OAuth、聊天模型與 transport，不載入上游工具�
 | Workflow／prompt     | `learning-points-v7-1`／`learning-points-prompts-21`                                    | core `schema.ts`                            |
 | 語言／程度／驗證策略 | `learning-language-strategies-5`／`learning-level-strategies-1`／`program-validation-3` | core `schema.ts`                            |
 | 自訂內容             | `custom-v1`，`custom-markdown-1`／`custom-prompt-1`                                     | core `custom.ts`／Host `custom-pipeline.ts` |
-| Native Messaging     | protocol `19`                                                                           | core `native-messaging.ts`                  |
+| Native Messaging     | protocol `20`                                                                           | core `native-messaging.ts`                  |
 | Native Host 名稱     | `dev.contextual.language_learning`                                                      | Extension controller／安裝腳本              |
 
 業務連線須先通過 package version、protocol 及 `pi-sdk` mode 握手。設定健康檢查另開一次性 Native 連線，驗證當下註冊及啟動器，避免舊 port 掩蓋更新／移除結果；不相容時保留版本資訊供 UI 顯示，阻擋業務請求。

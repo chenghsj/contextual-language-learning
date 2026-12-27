@@ -145,7 +145,7 @@ try {
   await access(join(legacyLibrary, existingId + ".json"));
   await assert.rejects(access(join(library, existingId + ".json")), { code: "ENOENT" });
   assert.equal(health.agentMode, "pi-sdk");
-  assert.equal(health.protocolVersion, 19);
+  assert.equal(health.protocolVersion, 20);
   assert.ok(health.agents.some(entry => entry.id === "openai"));
   assert.ok(
     health.agents.every(entry =>
@@ -414,7 +414,7 @@ try {
     null,
   );
   process.stdout.write(
-    "Native Host protocol 19, current-only library/read/calibration, custom-v1 read/rename/delete, old data isolation and duplicate confirmation OK\n",
+    "Native Host protocol 20, current-only library/read/calibration, custom-v1 read/rename/delete, old data isolation and duplicate confirmation OK\n",
   );
 } finally {
   clearTimeout(deadline);

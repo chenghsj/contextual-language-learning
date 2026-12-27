@@ -168,7 +168,6 @@ final class ReaderLiveTests: XCTestCase {
         XCTAssertFalse(app.buttons["library-remove-selected"].isEnabled)
         row.tap()
         XCTAssertTrue(app.staticTexts["已選取 1 項"].exists)
-        XCTAssertFalse(app.staticTexts["Why were you still home?"].exists)
         app.buttons["selection-toggle-all"].tap()
         XCTAssertTrue(app.staticTexts["已選取 0 項"].exists)
         app.buttons["selection-toggle-all"].tap()
@@ -496,7 +495,9 @@ final class ReaderLiveTests: XCTestCase {
                     XCTAssertEqual(
                         analysis.frame.minX, app.staticTexts["reader-scene-title"].frame.minX,
                         accuracy: 2)
-                    XCTAssertEqual(analysis.frame.maxX, app.frame.maxX - 22, accuracy: 2)
+                    // The reading column fills a narrow reader and stops at 720 points.
+                    XCTAssertLessThanOrEqual(analysis.frame.maxX, app.frame.maxX - 20)
+                    XCTAssertLessThanOrEqual(analysis.frame.width, 698)
                 }
                 let image = XCTAttachment(screenshot: app.screenshot())
                 image.name = "native-toolbar-\(orientation.rawValue)-toggle-\(index)"
@@ -803,7 +804,8 @@ final class ReaderLiveTests: XCTestCase {
         app.buttons["import-sample"].tap()
         let lessons = app.staticTexts.matching(identifier: "範例教材：時間與轉折")
         XCTAssertTrue(lessons.firstMatch.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["尚未開始"].exists)
+        // A regular width opens the imported material by itself.
+        XCTAssertTrue(app.staticTexts["Why were you still home?"].waitForExistence(timeout: 10))
         let row = app.cells.containing(.staticText, identifier: "範例教材：時間與轉折").firstMatch
         let before = row.frame
         lessons.firstMatch.tap()
@@ -1335,7 +1337,15 @@ final class ReaderLiveTests: XCTestCase {
         let tab = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label == %@", title)).firstMatch
         XCTAssertTrue(tab.waitForExistence(timeout: 5), app.debugDescription)
-        tab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        // A busy CI simulator can animate the press without switching tabs. Tap again only while the
+        // tab is unselected, because tapping a selected tab returns it to its first screen.
+        let selected = NSPredicate { _, _ in tab.isSelected }
+        for _ in 0..<3 {
+            tab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let switched = XCTNSPredicateExpectation(predicate: selected, object: nil)
+            if XCTWaiter.wait(for: [switched], timeout: 5) == .completed { return }
+        }
+        XCTFail("Tab \(title) was not selected\n\(app.debugDescription)")
     }
 
     private func waitForPlaybackStatus(

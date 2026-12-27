@@ -242,7 +242,7 @@ test("V4 checkpoints and current protocol retain version and counts", () => {
   const job = createSceneJob({ ...request, outputSchemaVersion: 7 }, 1);
   assert.equal(job.schemaVersion, 5);
   assert.equal(JobSnapshotSchema.parse(job).schemaVersion, 5);
-  assert.equal(HOST_PROTOCOL_VERSION, 19);
+  assert.equal(HOST_PROTOCOL_VERSION, 20);
   const message = HostMessageSchema.parse({
     id: "library",
     type: "lessons",

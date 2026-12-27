@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import { ContextualSceneReader } from "../src/components/contextual-scene-reader";
 import { SystemSpeechProvider } from "../src/components/system-speech";
 import { SpeechController } from "../src/native/speech-controller";
+import { LessonQuestionSheet } from "../src/components/lesson-questions";
+import type { AskLesson } from "../src/native/lesson-questions";
 import {
   withSentenceTiming,
   validateLearningDocumentV7,
@@ -73,6 +75,34 @@ const adapter: VideoAdapter = {
     active = null;
   },
   setPlaybackRate: async () => undefined,
+};
+/** ?questions=mock streams a synthetic answer; =error and =disconnected show the other states. */
+const questionMode = new URLSearchParams(location.search).get("questions");
+const mockAnswer =
+  "**was about to** 表示過去某一刻「正要」做某件事，但還沒開始。\n\n- *I was about to head out.*：我正要出門。\n- *I was heading out.*：我當時已經在出門的路上。\n\n這裡用 **when you called** 指出那一刻，所以重點是電話打來時，出門這個動作還沒發生。";
+const mockAsk: AskLesson = (_question, onText) => {
+  let cancel = () => {};
+  const answer = new Promise<{ text: string; incomplete: boolean } | null>((resolve, reject) => {
+    if (questionMode === "error") {
+      setTimeout(() => reject(new Error("HTTP 429 rate limit")), 400);
+      return;
+    }
+    let sent = 0;
+    const timer = setInterval(() => {
+      if (sent >= mockAnswer.length) {
+        clearInterval(timer);
+        resolve({ text: mockAnswer, incomplete: false });
+        return;
+      }
+      onText(mockAnswer.slice(sent, sent + 8));
+      sent += 8;
+    }, 100);
+    cancel = () => {
+      clearInterval(timer);
+      resolve(null);
+    };
+  });
+  return { answer, cancel: () => cancel() };
 };
 function Preview() {
   const localeParam = new URLSearchParams(location.search).get("locale");
@@ -145,6 +175,22 @@ function Preview() {
         setPlaybackRate={setRate}
         onError={setNotice}
         onNotice={setNotice}
+        renderQuestions={
+          questionMode
+            ? view => (
+                <LessonQuestionSheet
+                  {...view}
+                  documentId={doc.id}
+                  language={doc.profile.targetLanguage}
+                  locale={previewLocale}
+                  agent={{ provider: "openai", modelId: "preview" }}
+                  service={questionMode === "disconnected" ? null : "OpenAI · preview"}
+                  ask={mockAsk}
+                  onOpenSettings={() => setNotice("settings")}
+                />
+              )
+            : undefined
+        }
         onSaveRange={async (id, range) => setDoc(withSentenceTiming(doc, id, range))}
         onSaveSceneRange={async (id, range) => {
           const overrides = { ...doc.scenePlaybackOverrides };
