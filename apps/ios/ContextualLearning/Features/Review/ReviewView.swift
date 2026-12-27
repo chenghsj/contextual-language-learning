@@ -27,7 +27,12 @@ struct ReviewView: View {
                             session = Session(entries: library.reviewEntries)
                         } label: {
                             Label("開始複習", systemImage: "play.fill")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity, minHeight: 36)
                         }
+                        .buttonStyle(.borderedProminent)
+                        .foregroundStyle(palette.onAccent)
+                        .listRowBackground(Color.clear)
                         .accessibilityIdentifier("start-review")
                     }
                     Section("本機複習清單") {
@@ -50,8 +55,11 @@ struct ReviewView: View {
                 }
             }
             .scrollContentBackground(.hidden)
+            .frame(maxWidth: 720)
+            .frame(maxWidth: .infinity)
             .background(palette.canvas)
             .navigationTitle("複習")
+            .navigationBarTitleDisplayMode(.inline)
             .sheet(item: $session) { ReviewSessionView(entries: $0.entries, speech: speech) }
         }
     }
@@ -108,6 +116,8 @@ struct ReviewSessionView: View {
                                         palette.surface,
                                         in: RoundedRectangle(cornerRadius: 16)
                                     )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 16).stroke(palette.divider))
                                 Button("顯示翻譯與解析") { revealed = true }.buttonStyle(
                                     .borderedProminent
                                 )

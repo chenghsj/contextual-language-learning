@@ -14,6 +14,7 @@ struct LibraryView: View {
     @State private var isSelecting = false
     @State private var selectedIDs = Set<String>()
     @Environment(\.appPalette) private var palette
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     private var filtered: [MaterialSummary] {
         library.visibleMaterials.filter { item in
@@ -106,7 +107,9 @@ struct LibraryView: View {
             .background {
                 palette.sidebar.ignoresSafeArea(.keyboard, edges: .bottom)
             }
-            .navigationTitle("教材庫")
+            // The split-view sidebar is too narrow for the title beside its toolbar buttons,
+            // and the tab bar already names this screen.
+            .navigationTitle(horizontalSizeClass == .regular ? "" : "教材庫")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $search, prompt: "搜尋教材與來源")
             .toolbar {
@@ -209,10 +212,25 @@ struct LibraryView: View {
             Text("只移除 App 內的副本與相關本機紀錄，不會更動原始檔案或 Google Drive。")
         }
         .onChange(of: Set(filtered.map(\.id))) { _, ids in selectedIDs.formIntersection(ids) }
+        .onChange(of: Set(library.visibleMaterials.map(\.id)), initial: true) { old, new in
+            openMaterial(added: new.subtracting(old))
+        }
+        .onChange(of: horizontalSizeClass) { _, _ in openMaterial(added: []) }
         .onChange(of: cloud.account?.id) { _, _ in
             selectedIDs.removeAll()
             isSelecting = false
             pendingRemovalIDs = nil
+        }
+    }
+
+    /// With the reader beside the list, an empty reader is a wasted step: open what was just
+    /// imported, or else what was read last. A compact width keeps the list in front.
+    private func openMaterial(added: Set<String>) {
+        guard horizontalSizeClass == .regular, !isSelecting else { return }
+        if added.count == 1, let id = added.first, selection == nil || library.isImporting {
+            selection = id
+        } else if selection == nil {
+            selection = library.recent?.id ?? library.visibleMaterials.first?.id
         }
     }
 
