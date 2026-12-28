@@ -26,14 +26,20 @@ final class ReaderLiveTests: XCTestCase {
         let reader = app.scrollViews["reader-content-scroll"]
         XCTAssertTrue(reader.waitForExistence(timeout: 10))
         let before = reader.frame
-        let lowerReview = app.buttons["review-cue-2"]
-        XCTAssertTrue(lowerReview.isHittable)
-        // iPadOS chooses where the keyboard floats; the start of the sentence stays clear of it.
-        let sentence = app.staticTexts["source-cue-2"].frame
-        let visibleText = CGRect(
-            x: sentence.minX, y: sentence.minY, width: 80, height: sentence.height)
-        let beforeInk = try darkPixels(XCUIScreen.main.screenshot(), in: visibleText, app: app)
-        XCTAssertGreaterThan(beforeInk, 50)
+        // iPadOS chooses where the keyboard floats and remembers it, so measure both sentences
+        // now and compare the one the keyboard leaves uncovered.
+        let unobscured = XCUIScreen.main.screenshot()
+        var candidates: [(review: XCUIElement, text: CGRect, ink: Int)] = []
+        for cue in [2, 1] {
+            let button = app.buttons["review-cue-\(cue)"]
+            XCTAssertTrue(button.isHittable)
+            let sentence = app.staticTexts["source-cue-\(cue)"].frame
+            let text = CGRect(
+                x: sentence.minX, y: sentence.minY, width: 80, height: sentence.height)
+            let ink = try darkPixels(unobscured, in: text, app: app)
+            XCTAssertGreaterThan(ink, 50)
+            candidates.append((button, text, ink))
+        }
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.exists)
         search.tap()
@@ -73,26 +79,37 @@ final class ReaderLiveTests: XCTestCase {
         add(geometry)
         XCTAssertLessThan(
             keyboard.frame.width, app.frame.width * 0.7, "Floating keyboard must be reproduced")
+        guard
+            let clear = candidates.first(where: {
+                !$0.text.intersects(keyboard.frame) && !$0.review.frame.intersects(keyboard.frame)
+            })
+        else {
+            XCTFail("Floating keyboard \(keyboard.frame) covers every reference sentence")
+            return
+        }
+        let (review, visibleText, beforeInk) = clear
         XCTAssertEqual(
             reader.frame.height, before.height, accuracy: 4,
             "Floating search keyboard must not reserve a full-width blank region over the reader")
         XCTAssertTrue(
-            lowerReview.isHittable,
+            review.isHittable,
             "Reader controls outside the floating keyboard must remain usable")
-        XCTAssertFalse(
-            visibleText.intersects(keyboard.frame), "Reference text must be outside the keyboard")
         XCTAssertGreaterThan(
             try darkPixels(XCUIScreen.main.screenshot(), in: visibleText, app: app),
             beforeInk / 2,
             "Keyboard backdrop must not erase reader text outside its floating bounds")
-        lowerReview.tap()
-        XCTAssertEqual(lowerReview.label, "已加入本機複習")
+        review.tap()
+        let saved = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in review.label == "已加入本機複習" }, object: nil)
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [saved], timeout: 5), .completed,
+            "Review button label: \(review.label)")
         search.tap()
         search.typeText("zzzz")
         XCTAssertFalse(lesson.exists)
-        let clear = search.buttons.firstMatch
-        XCTAssertTrue(clear.exists)
-        clear.tap()
+        let clearSearch = search.buttons.firstMatch
+        XCTAssertTrue(clearSearch.exists)
+        clearSearch.tap()
         XCTAssertTrue(lesson.waitForExistence(timeout: 5))
         if keyboard.exists {
             let hide = keyboard.descendants(matching: .any).matching(
@@ -102,7 +119,7 @@ final class ReaderLiveTests: XCTestCase {
             if hide.exists { hide.tap() }
         }
         XCTAssertFalse(keyboard.exists)
-        XCTAssertTrue(lowerReview.isHittable)
+        XCTAssertTrue(review.isHittable)
         XCTAssertGreaterThan(
             try darkPixels(XCUIScreen.main.screenshot(), in: visibleText, app: app), beforeInk / 2)
     }
@@ -1165,7 +1182,8 @@ final class ReaderLiveTests: XCTestCase {
 
     func testAdaptiveReaderAnalysisAndDriveConfigurationState() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing", "--reset-library"]
+        // A developer's Local.xcconfig may configure Drive; CI builds without it.
+        app.launchArguments = ["--ui-testing", "--reset-library", "--drive-unconfigured"]
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
         app.launch()

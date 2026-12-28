@@ -68,8 +68,15 @@ struct ContextualLearningApp: App {
         let repository = LibraryRepository(root: location, contract: contract)
         let model = LibraryModel(repository: repository)
         library = model
+        #if DEBUG
+            let authorization =
+                isUITest && ProcessInfo.processInfo.arguments.contains("--drive-unconfigured")
+                ? GoogleAuthorization(infoDictionary: [:]) : GoogleAuthorization()
+        #else
+            let authorization = GoogleAuthorization()
+        #endif
         cloud = CloudLibraryModel(
-            library: model, repository: repository, authorization: GoogleAuthorization(),
+            library: model, repository: repository, authorization: authorization,
             contract: contract)
     }
 
